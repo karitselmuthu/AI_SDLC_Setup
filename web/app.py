@@ -521,18 +521,25 @@ def next_step(pid, agent):
     return None
 
 
+def approved_scope(pid):
+    """The product owner's approved Triage scope, once approved, so the Architect designs what was decided and not only what the brief says. Empty when Triage was not used."""
+    f = pdir(pid) / "triage" / "briefs" / "approved-scope.md"
+    done = next((x["status"] == "approved" for x in steps_status(pid, "triage") if x["name"] == "scope"), False)
+    return [str(f)] if done and f.exists() else []
+
+
 def step_args(p, agent, step):
     d = pdir(p["id"]) / "inputs"
     src = [str(d / x["name"]) for x in p["docs"] if x["kind"] == "source"]
     notes = [str(d / x["name"]) for x in p["docs"] if x["kind"] == "meeting"]
     if agent == "architect":
         if step in SOURCE_STEPS:
-            return src
+            return src + approved_scope(p["id"])
         if step == "record":
             if not notes:
                 raise ValueError("Add the client meeting notes first (use 'Add meeting notes'). If there was no meeting, add a note that says so.")
             return notes
-        return src + notes if step == "handoff" else []
+        return src + notes + approved_scope(p["id"]) if step == "handoff" else []
     if agent == "triage":
         if step == "import":
             files = [str(d / x["name"]) for x in p["docs"] if x["kind"] == "issues"]

@@ -411,6 +411,24 @@ def test_the_workspace_setting_moves_the_agents_outputs_and_defaults_to_the_code
 
 # ---------------------------------------------------------------- what each step is given ----------------------------
 
+def test_the_architect_is_given_the_approved_triage_scope_and_only_once_it_is_approved(web, tmp_path):
+    from triage import agent as T
+    pid = new(web)
+    p, ins = app.load(pid), tmp_path / "projects" / pid / "inputs"
+    brief = str(ins / "project-brief.md")
+    assert app.step_args(p, "architect", "discover") == [brief]  # no Triage: nothing changes for a project that did not use it
+    tb = tmp_path / "projects" / pid / "triage" / "briefs"
+    tb.mkdir(parents=True)
+    scope = tb / "approved-scope.md"
+    scope.write_text("## In scope: start now\n- README-1: Benchmark\n")
+    assert app.step_args(p, "architect", "discover") == [brief]  # drafted but not approved
+    baseline.log_approval(tb, "scope", scope, T.PRODUCT)
+    assert app.step_args(p, "architect", "discover") == [brief, str(scope)] and app.step_args(p, "architect", "handoff")[-1] == str(scope)
+    assert app.step_args(p, "architect", "design") == []
+    scope.write_text("## In scope: start now\n- changed after approval\n")
+    assert app.step_args(p, "architect", "discover") == [brief]  # an edited file no longer counts as approved
+
+
 def test_each_step_gets_the_right_files_and_the_coder_never_decides_the_handoff(web, tmp_path):
     pid = new(web)
     web("POST", f"/api/projects/{pid}/docs", dict(name="rfp.md", text="rfp"))
