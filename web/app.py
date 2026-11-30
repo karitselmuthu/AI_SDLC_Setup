@@ -525,7 +525,14 @@ def approved_scope(pid):
     """The product owner's approved Triage scope, once approved, so the Architect designs what was decided and not only what the brief says. Empty when Triage was not used."""
     f = pdir(pid) / "triage" / "briefs" / "approved-scope.md"
     done = next((x["status"] == "approved" for x in steps_status(pid, "triage") if x["name"] == "scope"), False)
-    return [str(f)] if done and f.exists() else []
+    if not (done and f.exists()):
+        return []
+    sha = baseline.latest(f.parent)["approved-scope.md"]["sha256"]
+    note = pdir(pid) / "architect" / "scope-approval.md"  # the scope file's own status line still says Draft: the approval lives in the ledger, so say it here
+    note.write_text(f"# Approval of the Triage scope\n\nThe product owner approved `approved-scope.md` (sha256 {sha}) on the approvals page. The line inside that file that says "
+                    f"\"Draft, pending the product owner's approval\" is the file's standard wording, written before the approval; the approvals ledger is the record. "
+                    f"Treat the scope in it as approved scope.\n")
+    return [str(f), str(note)]
 
 
 def step_args(p, agent, step):

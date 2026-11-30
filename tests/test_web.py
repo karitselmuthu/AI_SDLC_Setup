@@ -423,7 +423,9 @@ def test_the_architect_is_given_the_approved_triage_scope_and_only_once_it_is_ap
     scope.write_text("## In scope: start now\n- README-1: Benchmark\n")
     assert app.step_args(p, "architect", "discover") == [brief]  # drafted but not approved
     baseline.log_approval(tb, "scope", scope, T.PRODUCT)
-    assert app.step_args(p, "architect", "discover") == [brief, str(scope)] and app.step_args(p, "architect", "handoff")[-1] == str(scope)
+    note = tmp_path / "projects" / pid / "architect" / "scope-approval.md"
+    assert app.step_args(p, "architect", "discover") == [brief, str(scope), str(note)] and app.step_args(p, "architect", "handoff")[-2:] == [str(scope), str(note)]
+    assert "approved `approved-scope.md`" in note.read_text() and baseline.sha256(scope) in note.read_text()
     assert app.step_args(p, "architect", "design") == []
     scope.write_text("## In scope: start now\n- changed after approval\n")
     assert app.step_args(p, "architect", "discover") == [brief]  # an edited file no longer counts as approved
