@@ -660,8 +660,8 @@ APPROVE = re.compile(r"\[([^\n]*)\] approve\? \[y/N\] $")
 class Run:
     """One agent step running as a child process. It stops at each `approve? [y/N]` prompt until a person answers on the page."""
 
-    def __init__(self, pid, agent, step, args, auto=False):
-        self.pid, self.agent, self.step, self.auto = pid, agent, step, auto
+    def __init__(self, pid, agent, step, args, auto=False, recheck=False):
+        self.pid, self.agent, self.step, self.auto, self.recheck = pid, agent, step, auto, recheck
         self.state, self.pending, self.log, self.rc, self.buf = "running", None, [], None, ""
         self.started = time.time()
         env = dict(os.environ, SDLC_WORKSPACE=str(pdir(pid)), PYTHONUNBUFFERED="1")
@@ -728,7 +728,7 @@ class Manager:
         r = self.runs.get(pid)
         return r if r and r.state in ("running", "awaiting") else None
 
-    def start(self, pid, agent, step, auto=False):
+    def start(self, pid, agent, step, auto=False, recheck=False):
         with LOCK:
             if self.active(pid):
                 raise ValueError("A step is already running for this project. Answer it or stop it first.")
@@ -737,21 +737,27 @@ class Manager:
             s = next(x for x in steps_status(pid, agent) if x["name"] == step)
             if not s["ready"]:
                 raise ValueError("An earlier step must be approved first.")
-            self.runs[pid] = Run(pid, agent, step, step_args(load(pid), agent, step), auto)
+            self.runs[pid] = Run(pid, agent, step, step_args(load(pid), agent, step), auto, recheck)
             return self.runs[pid]
 
     def finished(self, run):
-        if run.auto and run.state == "done" and (step := next_step(run.pid, run.agent)):
+        if run.auto and run.state == "done" and run.recheck:  # re-check: go on to the following step in order, whatever its status
+            names = list(MODS[run.agent].STEPS)
+            skipped = {x["name"] for x in steps_status(run.pid, run.agent) if x["status"] == "skipped"}  # a skip stays a skip
+            step = next((n for n in names[names.index(run.step) + 1:] if n not in skipped), None)
+        else:
+            step = next_step(run.pid, run.agent) if run.auto and run.state == "done" else None
+        if step:
             if (run.agent, step) in NEVER_AUTO:
                 with LOCK:
                     run.log.append(f"[auto] paused before {step}: a promotion is never started automatically. Start it from the page, then authorize the commands.")
                 return
-            if why := next(x["suggest"] for x in steps_status(run.pid, run.agent) if x["name"] == step):
+            if not run.recheck and (why := next(x["suggest"] for x in steps_status(run.pid, run.agent) if x["name"] == step)):
                 with LOCK:
                     run.log.append(f"[auto] paused before {step}: it may not be needed ({why}) Skip it or run it from the page.")
                 return
             try:
-                self.start(run.pid, run.agent, step, auto=True)
+                self.start(run.pid, run.agent, step, auto=True, recheck=run.recheck)
             except ValueError as e:
                 with LOCK:
                     run.log.append(f"[auto] stopped: {e}")
@@ -935,7 +941,7 @@ class Handler(BaseHTTPRequestHandler):
                 step = data.get("step") if data.get("step") not in (None, "next") else (next_step(pid, agent) if agent in MODS else None)
                 if not step:
                     return self._send(400, {"error": "Nothing to run: every step is approved, or the next one is waiting on an earlier step."})
-                MANAGER.start(pid, agent, step, bool(data.get("auto")))
+                MANAGER.start(pid, agent, step, bool(data.get("auto")), bool(data.get("recheck")))
                 return self._send(200, {"started": step})
             run = MANAGER.current(pid)
             if act == "respond":

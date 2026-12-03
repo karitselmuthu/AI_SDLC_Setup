@@ -4,6 +4,7 @@ and, above all, the security rules (only localhost, a token on every change, no 
 import http.client
 import json
 import os
+import pathlib
 import subprocess
 import sys
 import textwrap
@@ -627,7 +628,7 @@ def test_the_release_track_has_nine_steps_takes_the_release_request_and_commands
 
 def test_run_all_never_starts_a_promotion(web, monkeypatch):
     pid = new(web)
-    run_obj = type("R", (), dict(auto=True, state="done", pid=pid, agent="release", log=[]))()
+    run_obj = type("R", (), dict(auto=True, recheck=False, state="done", pid=pid, agent="release", log=[]))()
     monkeypatch.setattr(app, "next_step", lambda p, a: "promote")
     started = []
     monkeypatch.setattr(app.MANAGER, "start", lambda *a, **k: started.append(a))
@@ -668,7 +669,7 @@ def test_the_sre_track_has_nine_steps_takes_its_documents_and_never_changes_prod
 
 def test_run_all_never_starts_a_production_change_for_the_sre_agent(web, monkeypatch):
     pid = new(web)
-    run_obj = type("R", (), dict(auto=True, state="done", pid=pid, agent="sre", log=[]))()
+    run_obj = type("R", (), dict(auto=True, recheck=False, state="done", pid=pid, agent="sre", log=[]))()
     monkeypatch.setattr(app, "next_step", lambda p, a: "remediate")
     started = []
     monkeypatch.setattr(app.MANAGER, "start", lambda *a, **k: started.append(a))
@@ -836,3 +837,10 @@ def test_project_list_has_kind_and_progress_for_the_home_page(web):
     st, items = web("GET", "/api/projects")
     row = next(x for x in items if x["id"] == pid)
     assert st == 200 and row["kind"] == "new" and row["done"] == 0 and row["total"] > 0 and row["updated"]
+
+
+def test_page_offers_a_recheck_of_every_step_and_the_api_accepts_it():
+    html = (pathlib.Path(__file__).resolve().parent.parent / "web" / "index.html").read_text()
+    assert "Re-check all steps" in html and "recheck" in html
+    src = (pathlib.Path(__file__).resolve().parent.parent / "web" / "app.py").read_text()
+    assert 'data.get("recheck")' in src
