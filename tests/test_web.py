@@ -819,3 +819,12 @@ def test_the_page_gets_the_waivers_with_their_days_left(web, tmp_path):
     (rb / "dispositions.json").write_text(json.dumps(dict(report_sha256="x", entries=[dict(finding="C1", severity="High", decision="waive", reason="r", expires=soon, second_approval=False)])))
     w = view(web, pid)["waivers"]
     assert w[0]["finding"] == "C1" and w[0]["days_left"] == 2 and w[0]["state"] == "expiring" and w[0]["counts"] is False  # not approved, and the report hash differs
+
+
+def test_coder_understand_gets_the_human_approval_note(web):
+    pid = new(web)
+    p = app.load(pid)
+    p["ticket"], p["repo"] = True, "/tmp"
+    (app.pdir(pid) / "architect/briefs").mkdir(parents=True, exist_ok=True)
+    (app.pdir(pid) / "architect/briefs/human-approval.md").write_text("x")
+    assert any(a.endswith("human-approval.md") for a in app.step_args(p, "coder", "understand"))
