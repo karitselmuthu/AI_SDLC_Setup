@@ -51,7 +51,8 @@ def test_the_step_exists_needs_the_report_and_no_repository():
     assert list(R.STEPS)[-1] == "disposition" and "disposition" not in R.NEEDS_REPO and R.STEPS["disposition"][2] == [R.DISPOSITION] and R.STEPS["disposition"][3] == ["review-report.md"]
 
 
-def test_a_waiver_needs_a_reason_a_future_expiry_within_the_limit_and_names_a_routed_finding():
+def test_a_waiver_needs_a_reason_a_future_expiry_within_the_limit_and_names_a_routed_finding(monkeypatch):
+    monkeypatch.setattr(R, "today", lambda: TODAY)
     ok = dict(decision="waive", reason=REASON, expires="2026-12-01")
     assert R.check_entry(ok, "High") == "" and R.check_entry(dict(ok, decision="fix"), "High") == ""
     assert "decision must be" in R.check_entry(dict(ok, decision="ignore"), "High")

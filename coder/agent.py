@@ -245,7 +245,7 @@ _NONE = object()  # a path the agent has not touched (differs from None, which m
 
 
 def git(repo, *args):
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
     return r.returncode, r.stdout.strip()
 
 
@@ -393,7 +393,7 @@ def run_checks(repo, cmds, timeout=600):
     for c in cmds:
         t = time.time()
         try:
-            r = subprocess.run(c, shell=True, cwd=str(repo), capture_output=True, text=True, timeout=timeout,
+            r = subprocess.run(c, shell=True, cwd=str(repo), capture_output=True, text=True, errors="replace", timeout=timeout,
                                stdin=subprocess.DEVNULL)
             rc, text = r.returncode, r.stdout + r.stderr
         except subprocess.TimeoutExpired:
@@ -548,10 +548,10 @@ def work_files(repo, reports):
 
 def work_diff(repo, new):
     """The whole change as one unified diff: tracked edits plus the new files."""
-    parts = [subprocess.run(["git", "-C", str(repo), "diff", "HEAD"], capture_output=True, text=True,
+    parts = [subprocess.run(["git", "-C", str(repo), "diff", "HEAD"], capture_output=True, text=True, errors="replace",
                             stdin=subprocess.DEVNULL).stdout]
     parts += [subprocess.run(["git", "diff", "--no-index", "--", "/dev/null", f], cwd=str(repo), capture_output=True,
-                             text=True, stdin=subprocess.DEVNULL).stdout for f in sorted(new)]
+                             text=True, errors="replace", stdin=subprocess.DEVNULL).stdout for f in sorted(new)]
     return "".join(parts)
 
 

@@ -87,7 +87,7 @@ def change_diff(repo, base=None):
     for f in sorted(C.untracked(repo)):
         if (pathlib.Path(repo) / f).is_file():
             import subprocess
-            text += "\n" + subprocess.run(["git", "-C", str(repo), "diff", "--no-index", "--", "/dev/null", f], capture_output=True, text=True).stdout
+            text += "\n" + subprocess.run(["git", "-C", str(repo), "diff", "--no-index", "--", "/dev/null", f], capture_output=True, text=True, errors="replace").stdout
     return text.strip()
 
 

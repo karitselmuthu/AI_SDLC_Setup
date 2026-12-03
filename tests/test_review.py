@@ -294,3 +294,12 @@ def test_a_repair_pass_says_why_it_was_needed(rv, monkeypatch, capsys):
     monkeypatch.setattr(R, "ask", lambda a, p: next(replies))
     R.run_step("correctness", [], str(rv["repo"]))
     assert "repair pass (one extra model call):" in capsys.readouterr().out
+
+
+def test_change_diff_survives_a_binary_untracked_file(tmp_path):
+    import subprocess
+    from review import agent as R
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    (tmp_path / "doc.pdf").write_bytes(b"%PDF-1.4\n\xe8\xff\x00 binary \xc3\x28")
+    assert isinstance(R.change_diff(tmp_path), str)
