@@ -154,9 +154,12 @@ def test_coder_setup_validates_the_repository_and_stores_the_ticket(web, tmp_pat
 def test_new_and_existing_projects_are_told_apart_and_the_notes_follow(web):
     pid = new(web)
     notes = {x["agent"]: x["note"] for x in view(web, pid)["pipeline"]}
-    assert "Optional" in notes["triage"] and "after the first release" in notes["sre"] and notes["architect"] == ""
+    assert "Not required" in notes["triage"] and "after the first release" in notes["sre"] and notes["architect"] == ""
+    req = {x["agent"]: x["required"] for x in view(web, pid)["pipeline"]}
+    assert not req["triage"] and not req["sre"] and req["architect"] and req["coder"] and req["qa"] and req["release"]
     st, p = web("POST", "/api/projects", dict(name="Old", description="A live system with a backlog.", kind="existing"))
     assert st == 200 and {x["agent"]: x["note"] for x in view(web, p["id"])["pipeline"]}["triage"] == ""
+    assert all(x["required"] for x in view(web, p["id"])["pipeline"])
     assert web("POST", "/api/projects", dict(name="X", description="A real description here.", kind="weird"))[0] == 400
 
 

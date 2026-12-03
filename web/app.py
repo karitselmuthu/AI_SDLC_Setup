@@ -316,8 +316,8 @@ PIPELINE = [("triage", "Triage Agent", "Plan", "Scores issue readiness", "Produc
             ("sre", "SRE Agent", "Operate", "Watches SLOs, triages incidents", "On-call engineer owns incidents")]
 
 
-NOTES = {"new": {"triage": "Optional for a new project: there is no backlog yet. Use it only if you already have issues to sort.",
-                 "sre": "Starts after the first release: there is nothing to watch before then."},
+NOTES = {"new": {"triage": "Not required for a new project: there is no backlog to sort yet. Open it only if you already have issues.",
+                 "sre": "Not required yet: it starts after the first release, because there is nothing to watch before then."},
          "existing": {}}
 
 
@@ -331,7 +331,7 @@ def pipeline(kind="new"):
                 if n not in names:
                     names.append(n)
         return names
-    return [dict(agent=a, name=n, stage=st, does=d, checkpoint=c, built=a in MODS, signers=roles(a), note=NOTES[kind].get(a, "")) for a, n, st, d, c in PIPELINE]
+    return [dict(agent=a, name=n, stage=st, does=d, checkpoint=c, built=a in MODS, signers=roles(a), note=NOTES[kind].get(a, ""), required=a not in NOTES[kind]) for a, n, st, d, c in PIPELINE]
 
 
 def briefs_of(pid, agent, step=None):

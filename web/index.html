@@ -152,16 +152,17 @@ function drawPipeline(busy){const box=$("pipeline");
  const ST=stageStates();for(const s of view.pipeline){const el=$("t"+s.agent),isOpen=openAgent===s.agent;const stt=ST[s.agent];$("st"+s.agent).className="stage "+(isOpen?"open":"closed")+(["needs","done","next"].includes(stt)?" "+stt:"");$("ch"+s.agent).replaceChildren(...(STATE[stt]?[h("span",{class:"chip s-"+STATE[stt][0]},STATE[stt][1])]:[]));$("go"+s.agent).textContent=isOpen?"Close ▴":"Open ▾";$("sm"+s.agent).textContent=summary(s.agent);if(!isOpen)continue;$("hc"+s.agent).replaceChildren(h("div",{class:"muted",style:"color:inherit;opacity:.7"},"Human checkpoint"),h("b",{},s.checkpoint),...(s.signers.length&&view.tracks[s.agent]?[h("div",{style:"opacity:.75"},"Roles that sign steps here: "+s.signers.join("; "))]:[]));
   if(!view.tracks[s.agent]){el.replaceChildren(h("h2",{style:"margin:0"},s.name),h("div",{class:"muted"},"Not available."));continue}
   track(TITLES[s.agent],s.agent,el,busy);if(s.agent==="review")dispForm(el);el.insertBefore(h('div',{class:'muted',style:'margin:-4px 0 8px'},useLine(view.usage.agents[s.agent])),el.children[1]);if(s.agent==="sre")sreBar(el,busy)}}
-const STATE={needs:["needs_you","Waiting for you"],running:["running","Running"],done:["approved","Complete: no action needed"],next:["todo","Next: start here"]};
+const STATE={needs:["needs_you","Waiting for you"],running:["running","Running"],done:["approved","Complete: no action needed"],next:["todo","Next: start here"],notreq:["skipped","Not required for now"]};
 function stageStates(){const r=view.run,out={};let nextFound=false;
  for(const s of view.pipeline){const t=view.tracks[s.agent];if(!t){out[s.agent]="na";continue}
   const done=t.approved+t.skipped===t.total;
+  if(!s.required&&t.approved+t.skipped===0&&!(r&&r.agent===s.agent)){out[s.agent]="notreq";continue}
   if(r&&r.agent===s.agent&&["running","awaiting"].includes(r.state)){out[s.agent]=r.pending?"needs":"running";nextFound=true}
   else if(done)out[s.agent]="done";
-  else if(!nextFound&&!(s.note&&t.approved+t.skipped===0)){out[s.agent]="next";nextFound=true}
+  else if(!nextFound){out[s.agent]="next";nextFound=true}
   else out[s.agent]="todo"}
  return out}
-function summary(agent){const t=view.tracks[agent];if(!t)return "Not available";const r=view.run;
+function summary(agent){const t=view.tracks[agent];if(!t)return "Not available";const pl=view.pipeline.find(x=>x.agent===agent);if(pl&&!pl.required&&t.approved+t.skipped===0)return "Not required for this project yet";const r=view.run;
  if(r&&r.agent===agent&&["running","awaiting"].includes(r.state))return r.pending?"Needs you: "+r.pending.role:"Running: "+r.step;
  const nx=t.steps.find(s=>s.name===t.next);return `${t.approved+t.skipped} of ${t.total} steps done`+(nx?`. Next: ${nx.label}`:t.approved+t.skipped===t.total?". Complete":". Waiting on an earlier step")}
 function track(title,agent,el,busy){const t=view.tracks[agent];const nxt=t.next;
