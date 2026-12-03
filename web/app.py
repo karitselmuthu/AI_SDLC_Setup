@@ -717,32 +717,59 @@ class Run:
             return dict(agent=self.agent, step=self.step, state=self.state, pending=self.pending, rc=self.rc, auto=self.auto, log=self.log[-80:])
 
 
+# Steps of one agent that only read and draft from the same approved input, so they can run side by side.
+# ponytail: Review's six checks (read-only tools, each needs only review-context.md); add a group here only after checking its steps' `prior` lists.
+PARALLEL = {"review": ["correctness", "interfaces", "security", "reliability", "accessibility", "cost"]}
+
+
 class Manager:
     def __init__(self):
-        self.runs = {}
+        self.runs = {}  # project id -> the runs of the current batch (one, or several for a parallel group)
 
-    def current(self, pid):
-        return self.runs.get(pid)
+    def of(self, pid):
+        return self.runs.get(pid, [])
+
+    def active_runs(self, pid):
+        return [r for r in self.of(pid) if r.state in ("running", "awaiting")]
 
     def active(self, pid):
-        r = self.runs.get(pid)
-        return r if r and r.state in ("running", "awaiting") else None
+        a = self.active_runs(pid)
+        return a[0] if a else None
+
+    def current(self, pid):
+        """The run the page shows: one that needs an answer first, then any running one, then the latest."""
+        rs = self.of(pid)
+        return next((r for r in rs if r.state == "awaiting"), None) or self.active(pid) or (rs[-1] if rs else None)
 
     def start(self, pid, agent, step, auto=False, recheck=None):
         with LOCK:
-            if self.active(pid):
-                raise ValueError("A step is already running for this project. Answer it or stop it first.")
             if agent not in MODS or step not in MODS[agent].STEPS:
                 raise ValueError("Unknown step.")
+            group = PARALLEL.get(agent, [])
+            busy = self.active_runs(pid)
+            if busy and not (step in group and all(r.agent == agent and r.step in group for r in busy)):
+                raise ValueError("A step is already running for this project. Answer it or stop it first.")
+            if any(r.agent == agent and r.step == step for r in busy):
+                raise ValueError("That step is already running.")
             s = next(x for x in steps_status(pid, agent) if x["name"] == step)
             if not s["ready"]:
                 raise ValueError("An earlier step must be approved first.")
-            self.runs[pid] = Run(pid, agent, step, step_args(load(pid), agent, step), auto, recheck)
-            return self.runs[pid]
+            if not busy:
+                self.runs[pid] = []
+            first = Run(pid, agent, step, step_args(load(pid), agent, step), auto, recheck)
+            self.runs[pid].append(first)
+            if auto and recheck is None and step in group:  # "Run all": the other ready steps of the group start with it
+                for x in steps_status(pid, agent):
+                    if x["name"] in group and x["name"] != step and x["ready"] and x["status"] not in ("approved", "skipped") \
+                            and not x["suggest"] and not any(r.step == x["name"] for r in self.runs[pid]):
+                        self.runs[pid].append(Run(pid, agent, x["name"], step_args(load(pid), agent, x["name"]), auto, None))
+            return first
 
     def finished(self, run):
         if not (run.auto and run.state == "done"):
             return
+        if any(r is not run and (r.state in ("running", "awaiting") or r.state in ("failed", "stopped")) for r in self.of(run.pid)):
+            return  # a parallel sibling is still running or did not finish: carry on only when all of them are done
         if isinstance(run.recheck, list):  # re-check: only the steps the person picked, in order
             step = run.recheck[0] if run.recheck else None
         else:
@@ -770,12 +797,14 @@ MANAGER = Manager()
 def project_view(pid):
     p, run = load(pid), MANAGER.current(pid)
     r = run.info() if run else None
+    live = [x.info() for x in MANAGER.active_runs(pid)]
     tracks = {}
     for agent in MODS:
         st = steps_status(pid, agent)
         for s in st:
-            if r and r["agent"] == agent and r["step"] == s["name"] and r["state"] in ("running", "awaiting"):
-                s["status"], s["text"] = ("needs_you", "Needs you: " + r["pending"]["role"]) if r["pending"] else ("running", "Running")
+            for q in live:
+                if q["agent"] == agent and q["step"] == s["name"]:
+                    s["status"], s["text"] = ("needs_you", "Needs you: " + q["pending"]["role"]) if q["pending"] else ("running", "Running")
         tracks[agent] = dict(steps=st, approved=sum(s["status"] == "approved" for s in st), skipped=sum(s["status"] == "skipped" for s in st),
                              total=len(st), next=next_step(pid, agent))
     hand = None
@@ -788,7 +817,7 @@ def project_view(pid):
         dec = [json.loads(x) for x in (cb / "handoff-decisions.log").read_text().splitlines()] if (cb / "handoff-decisions.log").exists() else []
         hand = dict(ready=iss is not None, counts=handoff.counts_line(iss) if iss else "", needs_reason=handoff.needs_reason(iss) if iss else [],
                     decisions=dec[-3:])
-    return dict(project=p, tracks=tracks, run=r, handoff=hand, incidents=sre_incidents(pid), pipeline=pipeline(p.get("kind", "existing")), usage=usage(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
+    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), pipeline=pipeline(p.get("kind", "existing")), usage=usage(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
 
 
 def incident_action(pid, data):
@@ -954,9 +983,9 @@ class Handler(BaseHTTPRequestHandler):
                 run.respond(data["answer"], data.get("feedback") or "")
                 return self._send(200, {"ok": True})
             if act == "stop":
-                if MANAGER.active(pid):
-                    run.auto = False
-                    run.stop()
+                for q in MANAGER.active_runs(pid):
+                    q.auto = False
+                    q.stop()
                 return self._send(200, {"ok": True})
             return self._send(200, handoff_decision(pid, data))
         except KeyError as e:
@@ -985,6 +1014,6 @@ if __name__ == "__main__":
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        for r in list(MANAGER.runs.values()):
+        for r in [x for rs in MANAGER.runs.values() for x in rs]:
             if r.state in ("running", "awaiting"):
                 r.stop()

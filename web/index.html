@@ -205,7 +205,7 @@ async function needs(){const r=view.run,el=$("needs");if(!(r&&r.pending)){el.rep
   h("p",{class:"muted"},"The agent only treats this as approved because you clicked it; the approval is written to the approvals ledger with the file's hash.")))}
 function banner(){const r=view.run,el=$("banner");
  if(!r||r.state==="awaiting"||r.state==="done"){el.replaceChildren();return}
- if(r.state==="running")return el.replaceChildren(h("div",{class:"card"},h("span",{class:"chip s-running"},"Running")," "+r.agent+": "+r.step+". This can take a few minutes. This page will ask you when it needs you."));
+ if(r.state==="running")return el.replaceChildren(h("div",{class:"card"},h("span",{class:"chip s-running"},"Running")," "+r.agent+": "+(view.parallel&&view.parallel.length>1?view.parallel.join(", ")+" (in parallel)":r.step)+". This can take a few minutes. This page will ask you when it needs you."));
  if(r.state==="failed")return el.replaceChildren(h("div",{class:"card",style:"border-color:var(--bad)"},h("b",{},`The ${r.agent} step "${r.step}" stopped with an error (exit ${r.rc}).`),h("pre",{},r.log.slice(-12).join("\n"))));
  el.replaceChildren(h("div",{class:"card"},`The ${r.agent} step "${r.step}" was stopped.`))}
 function handoffCard(){const hd=view.handoff,el=$("handoff");if(!hd){el.replaceChildren();handKey="";return}

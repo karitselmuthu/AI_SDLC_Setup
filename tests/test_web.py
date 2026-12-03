@@ -69,7 +69,7 @@ def web(tmp_path, monkeypatch):
         except ValueError:
             return r.status, raw
     yield call
-    for r in list(app.MANAGER.runs.values()):
+    for r in [x for rs in app.MANAGER.runs.values() for x in rs]:
         if r.state in ("running", "awaiting"):
             r.stop()
     srv.shutdown()
@@ -855,3 +855,51 @@ def test_a_recheck_runs_only_the_picked_steps_in_order(monkeypatch):
     last = type("R", (), dict(auto=True, recheck=[], state="done", pid="p", agent="release", log=[]))()
     app.MANAGER.finished(last)
     assert len(started) == 1  # nothing more, and the ordinary run-all chain is not resumed
+
+
+class _FakeRun:
+    def __init__(self, pid, agent, step, args, auto=False, recheck=None):
+        self.pid, self.agent, self.step, self.auto, self.recheck, self.state, self.pending = pid, agent, step, auto, recheck, "running", None
+
+
+def _manager(monkeypatch, ready):
+    monkeypatch.setattr(app, "Run", _FakeRun)
+    monkeypatch.setattr(app, "load", lambda pid: {})
+    monkeypatch.setattr(app, "step_args", lambda p, a, s: [])
+    names = list(app.MODS["review"].STEPS)
+    monkeypatch.setattr(app, "steps_status", lambda pid, agent: [dict(name=n, ready=n in ready, status="todo", suggest="") for n in names])
+    return app.Manager()
+
+
+def test_run_all_starts_every_ready_review_check_together(monkeypatch):
+    m = _manager(monkeypatch, ready=app.PARALLEL["review"])
+    m.start("p", "review", "correctness", auto=True)
+
+    assert sorted(r.step for r in m.active_runs("p")) == sorted(app.PARALLEL["review"])
+    assert m.current("p") is not None
+
+
+def test_a_single_run_starts_one_step_only_and_blocks_a_second_unrelated_step(monkeypatch):
+    m = _manager(monkeypatch, ready=app.PARALLEL["review"] + ["verify"])
+    m.start("p", "review", "correctness", auto=False)
+
+    assert [r.step for r in m.active_runs("p")] == ["correctness"]
+    m.start("p", "review", "security", auto=False)  # a second check of the same group may join
+    with pytest.raises(ValueError, match="already running"):
+        m.start("p", "review", "verify")  # a step that depends on them may not
+    with pytest.raises(ValueError, match="already running"):
+        m.start("p", "review", "security")
+
+
+def test_the_chain_waits_for_every_parallel_sibling_and_never_restarts_a_failed_one(monkeypatch):
+    m = _manager(monkeypatch, ready=app.PARALLEL["review"])
+    started = []
+    monkeypatch.setattr(m, "start", lambda *a, **k: started.append(a))
+    a, b = _FakeRun("p", "review", "correctness", [], auto=True), _FakeRun("p", "review", "security", [], auto=True)
+    m.runs["p"] = [a, b]
+    a.state = "done"
+    m.finished(a)
+    assert started == []  # security still running
+    b.state = "failed"
+    m.finished(a)
+    assert started == []  # a sibling failed: nothing is restarted for you
