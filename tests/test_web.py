@@ -841,6 +841,17 @@ def test_project_list_has_kind_and_progress_for_the_home_page(web):
 
 def test_page_offers_a_recheck_of_every_step_and_the_api_accepts_it():
     html = (pathlib.Path(__file__).resolve().parent.parent / "web" / "index.html").read_text()
-    assert "Re-check all steps" in html and "recheck" in html
+    assert "Re-check selected" in html and "recheck" in html
     src = (pathlib.Path(__file__).resolve().parent.parent / "web" / "app.py").read_text()
     assert 'data.get("recheck")' in src
+
+
+def test_a_recheck_runs_only_the_picked_steps_in_order(monkeypatch):
+    started = []
+    monkeypatch.setattr(app.MANAGER, "start", lambda pid, agent, step, auto=False, recheck=None: started.append((step, recheck)))
+    run = type("R", (), dict(auto=True, recheck=["readiness", "config"], state="done", pid="p", agent="release", log=[]))()
+    app.MANAGER.finished(run)
+    assert started == [("readiness", ["config"])]
+    last = type("R", (), dict(auto=True, recheck=[], state="done", pid="p", agent="release", log=[]))()
+    app.MANAGER.finished(last)
+    assert len(started) == 1  # nothing more, and the ordinary run-all chain is not resumed
