@@ -53,6 +53,8 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
            *(["--allowedTools", *[a.format(test=TEST_CMD) for a in cfg["allow"]]] if "allow" in cfg else []),
            *[x for d in EXTRA_DIRS for x in ("--add-dir", d)],
            *(["--session-id", sid, "--append-system-prompt", cfg["role"]] if new else ["--resume", sid])]
+    if model := os.environ.get(f"SDLC_MODEL_{agent.upper()}") or os.environ.get("SDLC_MODEL"):  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
+        cmd += ["--model", model]
     t0 = time.time()
     out = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
     try:
