@@ -520,8 +520,9 @@ def test_the_page_script_is_valid_javascript_and_flattens_nested_lists(tmp_path)
     assert r.returncode == 0, r.stderr
 
 
-def test_the_page_opens_the_latest_project_and_can_be_linked_to(web):
-    assert "location.hash" in page_script() and "items[0]" in page_script()
+def test_the_page_opens_a_linked_project_or_the_all_projects_home(web):
+    s = page_script()
+    assert "location.hash" in s and "showHome()" in s and 'id="homeBtn"' in app.ROOT.joinpath("web/index.html").read_text()
 
 
 def test_a_project_can_carry_a_note_that_the_page_shows(web, tmp_path):
