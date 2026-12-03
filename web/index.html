@@ -47,9 +47,10 @@ summary{cursor:pointer;font-weight:600}
 <body>
 <header><h1>AI SDLC Tracker</h1><span>Create a project, then click a stage to see its steps and your action items. Nothing is approved until you approve it.</span></header>
 <div class="layout">
-<aside><button class="primary" id="newBtn" style="width:100%">+ New project</button><ul class="plist" id="plist"></ul>
+<aside><button id="homeBtn" style="width:100%;margin-bottom:6px">All projects</button><button class="primary" id="newBtn" style="width:100%">+ New project</button><ul class="plist" id="plist"></ul>
 <p class="muted">Local page: it listens only on this computer. Anyone using this browser can approve.</p></aside>
 <main>
+<section id="home" class="card" hidden><h2>All projects</h2><div id="homeList"></div></section>
 <section id="newForm" class="card">
   <h2>New project</h2>
   <label for="nName">Project name</label><input id="nName" maxlength="80" placeholder="e.g. Smart Meeting Assistant">
@@ -104,8 +105,11 @@ while(i<lines.length){const l=lines[i];
  out.push(l.trim()?"<p style='margin:4px 0'>"+inl(l)+"</p>":"");i++}
 return out.join("")}
 async function listProjects(){const items=await api("GET","/api/projects");const ul=$("plist");ul.replaceChildren(...items.map(p=>h("li",{},h("button",{class:p.id===cur?"on":"",onclick:()=>select(p.id)},p.name))))}
-function showNew(){cur=null;view=null;history.replaceState(null,"","#");$("newForm").hidden=false;$("projectView").hidden=true;listProjects()}
-async function select(id){cur=id;view=null;openAgent=null;needKey=handKey="";setupFor=null;history.replaceState(null,"","#"+id);$("newForm").hidden=true;$("projectView").hidden=false;await refresh();listProjects()}
+function showNew(){cur=null;view=null;history.replaceState(null,"","#new");$("home").hidden=true;$("newForm").hidden=false;$("projectView").hidden=true;listProjects()}
+async function showHome(){cur=null;view=null;history.replaceState(null,"","#");$("home").hidden=false;$("newForm").hidden=true;$("projectView").hidden=true;const items=await api("GET","/api/projects");listProjects();
+ $("homeList").replaceChildren(...(items.length?items.map(p=>h("div",{class:"row",style:"padding:8px 0;border-top:1px solid var(--line)"},h("div",{class:"grow"},h("b",{},p.name)," ",h("span",{class:"pill"},p.kind==="new"?"new project":"existing project")),h("div",{class:"muted"},`${p.done} of ${p.total} steps done`),h("div",{class:"muted"},"updated "+(p.updated||"").replace("T"," ").replace("+00:00"," UTC")),h("button",{class:"primary",onclick:()=>select(p.id)},"Open"))):[h("div",{class:"muted"},"No projects yet. Use New project.")]))}
+$("homeBtn").onclick=showHome;
+async function select(id){cur=id;view=null;openAgent=null;needKey=handKey="";setupFor=null;history.replaceState(null,"","#"+id);$("home").hidden=true;$("newForm").hidden=true;$("projectView").hidden=false;await refresh();listProjects()}
 $("newBtn").onclick=showNew;
 $("createBtn").onclick=async()=>{$("nErr").textContent="";try{const p=await api("POST","/api/projects",{name:$("nName").value,description:$("nDesc").value,kind:$("nKind").value});
  for(const f of $("nFiles").files)await upload(p.id,f,"source");$("nName").value=$("nDesc").value="";$("nFiles").value="";await select(p.id)}catch(e){$("nErr").textContent=e.message}};
@@ -212,7 +216,7 @@ function handoffCard(){const hd=view.handoff,el=$("handoff");if(!hd){el.replaceC
   h("div",{class:"row"},pkg,diff),h("div",{class:"row",style:"margin-top:10px"},name,dec),why,h("div",{class:"row",style:"margin-top:6px"},h("button",{class:"primary",onclick:send,disabled:!hd.ready},"Record my decision")),err,
   hd.decisions.length?h("div",{class:"muted"},"Recorded: ",hd.decisions.map(d=>`${d.decision} by ${d.reviewer} (${d.time})`).join("; ")):""))}
 (async()=>{const items=await api("GET","/api/projects").catch(()=>[]);const want=location.hash.slice(1);
- const id=items.find(p=>p.id===want)?want:(items[0]&&items[0].id);if(id)await select(id);else showNew()})();
+ if(items.find(p=>p.id===want))await select(want);else if(want==="new"||!items.length)showNew();else showHome()})();
 setInterval(()=>{refresh();if(!cur)listProjects()},2000);
 </script>
 </body>

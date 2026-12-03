@@ -877,7 +877,14 @@ class Handler(BaseHTTPRequestHandler):
                 items = []
                 for f in sorted(PROJECTS.glob("*/project.json"), key=lambda x: x.stat().st_mtime, reverse=True):
                     p = json.loads(f.read_text())
-                    items.append(dict(id=p["id"], name=p["name"], created=p["created"]))
+                    req = [g for g in PIPELINE if g[0] not in NOTES.get(p.get("kind", "existing"), {})]
+                    done = total = 0
+                    for g in req:
+                        if g[0] in MODS:
+                            st = steps_status(p["id"], g[0])
+                            done, total = done + sum(s["status"] in ("approved", "skipped") for s in st), total + len(st)
+                    items.append(dict(id=p["id"], name=p["name"], created=p["created"], kind=p.get("kind", "existing"), done=done, total=total,
+                                      updated=datetime.fromtimestamp(f.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")))
                 return self._send(200, items)
             m = re.fullmatch(r"/api/projects/([^/]+)", u.path)
             if m:

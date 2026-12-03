@@ -828,3 +828,10 @@ def test_coder_understand_gets_the_human_approval_note(web):
     (app.pdir(pid) / "architect/briefs").mkdir(parents=True, exist_ok=True)
     (app.pdir(pid) / "architect/briefs/human-approval.md").write_text("x")
     assert any(a.endswith("human-approval.md") for a in app.step_args(p, "coder", "understand"))
+
+
+def test_project_list_has_kind_and_progress_for_the_home_page(web):
+    pid = new(web)
+    st, items = web("GET", "/api/projects")
+    row = next(x for x in items if x["id"] == pid)
+    assert st == 200 and row["kind"] == "new" and row["done"] == 0 and row["total"] > 0 and row["updated"]
