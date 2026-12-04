@@ -169,6 +169,8 @@ the QA recommendation lists what was skipped as a limitation. Running the step l
 Every model call is logged to `usage.jsonl` (in `SDLC_WORKSPACE`, git-ignored) with the CLI's real token counts and cost. `python tokens.py [WORKSPACE]`
 prints one row per agent step. Calls use `--disable-slash-commands --strict-mcp-config --setting-sources ""`: without them every call loaded the user's
 skills, plugins and MCP tools (about 65,000 input tokens for one word); with them about 6,000. Agent tool limits and deny rules are still passed explicitly.
+Each row also names the `model` that answered and a 12-character `prompt` hash of the agent's role text, so a document can be traced to the model and prompt that
+produced it (the approvals ledger itself does not carry them; match by step and time). A project can have a spend limit, see [Web page](#web-page).
 
 ## Triage agent (4 steps)
 
@@ -536,12 +538,29 @@ Acceptance: `tests/test_sre.py` and `tests/test_sre_evidence.py` run every step 
 python web/app.py            # opens http://127.0.0.1:8765/ ; use --port N to change it, --no-open to not open a browser
 ```
 
-Enter the project name and information (and any documents), then follow the **Architect** (12 steps), the **Coder** (9), the **Review** agent (9), **QA** (10) and the **Release** agent (9) and the **SRE** agent (9) on one page, side by side. Each
+Enter the project name and information (and any documents), then follow the **Architect** (12 steps), the **Coder** (9), the **Review** agent (10), **QA** (10) and the **Release** agent (9) and the **SRE** agent (9) on one page, side by side. Each
 track shows every step's status, who has approved, and buttons to run the next step or all steps. **Run all** pauses at every approval, and before any step the skip plan suggests leaving out. **Skip...** records who skipped a step and why. When a step
 finishes a draft, a **Needs you** panel shows the draft and the role you are approving as: **Approve**, or **Send back** with feedback (required).
 Your click is the only thing that answers the agent's `approve? [y/N]` prompt, and it is written to the same approvals ledger the command line uses.
 Status comes from that ledger, not from what a model says. For the Coder, set the repository folder and paste the approved ticket under
 "Documents and Coder setup" (Review, QA and Release use the same repository; add the release request as a document of kind **Release request**, and the SRE inputs as kinds **SRE service document**, **SRE evidence**, **SRE incident note**, **SRE recovery evidence**, **SRE policy** and **SRE allowlist** (an optional setting names the actions to authorize; empty means read-only); the release commands run in the repository folder); the Coder's handoff step ends with a **Reviewer decision** form (the page never merges anything).
+
+**Home page and inbox.** *All projects* lists every project with its progress, and above it a **Waiting for a decision** list of every document awaiting a
+sign-off and every running step stopped at a prompt, across all projects (`GET /api/inbox`). Review dispositions and the Coder hand-off decision are not listed there yet.
+
+**Parallel Review and re-checks.** Review's six independent read-only checks run side by side (**Run all** starts every ready one). **Re-check** runs
+only the steps you tick, in order, for a stage or all of a project's stages.
+
+**No double runs.** Starting a step takes a lock file `projects/<id>/.locks/<agent>-<step>.lock` naming the server process, so two tabs, or two servers on the
+same project, cannot start the same step; the lock of a dead process is taken over. Steps started from the command line do not check it.
+
+**Who answered.** Every answer to a prompt is appended to `projects/<id>/answers.log` (time, step, role, answer, `source`). `source` is `page` for a click on the page
+and `operator` for a script that sends the token in `web/.operator-token` (written at start, git-ignored). It is a label, not authentication: anyone who can read
+that folder can use either token.
+
+**Spend limit.** *Documents and Coder setup* has an optional project limit in USD. The model-usage line warns over 80%; at 100% no new step starts (an automatic
+run stops with a message) and you raise or clear the limit to go on. A step already running is not cut off, so the last step can overshoot by one call (or one
+parallel group); the per-call cap stays at USD 2, and the CLI's USD figure is an estimate.
 
 Each project keeps its own files under `projects/<id>/` (git-ignored). It uses only the standard library and listens on 127.0.0.1 only, with a
 Host and Origin check and a per-run token on every change, so another web page cannot approve for you. It is not a login: anyone who can use this
