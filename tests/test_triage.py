@@ -1,4 +1,4 @@
-"""Triage agent: import, readiness (fixed rules), prioritize (model, code-checked), scope (code). The product owner approves scope."""
+"""Work Intake agent (folder triage): import, readiness (fixed rules), prioritize (model, code-checked), scope (code). The product owner approves scope."""
 import json
 import subprocess
 import sys

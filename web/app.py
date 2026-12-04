@@ -176,7 +176,7 @@ def clone_repo(pid, p, url):
 
 
 def github_issues(pid, p):
-    """Open issues of the project's GitHub repository (read-only, by the gh program), saved as an issues file for Triage."""
+    """Open issues of the project's GitHub repository (read-only, by the gh program), saved as an issues file for Work Intake."""
     if not p.get("github"):
         raise ValueError("Copy the repository from GitHub first.")
     r = subprocess.run(["gh", "issue", "list", "--repo", p["github"], "--state", "open", "--limit", "100", "--json", "number,title,body,author"],
@@ -213,7 +213,7 @@ def readme_sections(text):
 
 
 def readme_issues(pid, p):
-    """The repository's README is the backlog when there are no issues: each scope, limitation or roadmap section becomes one item for Triage."""
+    """The repository's README is the backlog when there are no issues: each scope, limitation or roadmap section becomes one item for Work Intake."""
     if not p["repo"]:
         raise ValueError("Set or copy the repository first.")
     readme = next((f for f in sorted(pathlib.Path(p["repo"]).glob("*")) if f.is_file() and f.name.lower().startswith("readme")), None)
@@ -741,14 +741,14 @@ def next_step(pid, agent):
 
 
 def approved_scope(pid):
-    """The product owner's approved Triage scope, once approved, so the Architect designs what was decided and not only what the brief says. Empty when Triage was not used."""
+    """The product owner's approved Work Intake scope, once approved, so the Architect designs what was decided and not only what the brief says. Empty when Work Intake was not used."""
     f = pdir(pid) / "triage" / "briefs" / "approved-scope.md"
     done = next((x["status"] == "approved" for x in steps_status(pid, "triage") if x["name"] == "scope"), False)
     if not (done and f.exists()):
         return []
     sha = baseline.latest(f.parent)["approved-scope.md"]["sha256"]
     note = pdir(pid) / "architect" / "scope-approval.md"  # the scope file's own status line still says Draft: the approval lives in the ledger, so say it here
-    note.write_text(f"# Approval of the Triage scope\n\nThe product owner approved `approved-scope.md` (sha256 {sha}) on the approvals page. The line inside that file that says "
+    note.write_text(f"# Approval of the Work Intake scope\n\nThe product owner approved `approved-scope.md` (sha256 {sha}) on the approvals page. The line inside that file that says "
                     f"\"Draft, pending the product owner's approval\" is the file's standard wording, written before the approval; the approvals ledger is the record. "
                     f"Treat the scope in it as approved scope.\n")
     return [str(f), str(note)]

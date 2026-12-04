@@ -421,7 +421,7 @@ def test_the_architect_is_given_the_approved_triage_scope_and_only_once_it_is_ap
     pid = new(web)
     p, ins = app.load(pid), tmp_path / "projects" / pid / "inputs"
     brief = str(ins / "project-brief.md")
-    assert app.step_args(p, "architect", "discover") == [brief]  # no Triage: nothing changes for a project that did not use it
+    assert app.step_args(p, "architect", "discover") == [brief]  # no Work Intake: nothing changes for a project that did not use it
     tb = tmp_path / "projects" / pid / "triage" / "briefs"
     tb.mkdir(parents=True)
     scope = tb / "approved-scope.md"
