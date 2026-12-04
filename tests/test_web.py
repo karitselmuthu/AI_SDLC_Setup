@@ -864,6 +864,7 @@ class _FakeRun:
 
 def _manager(monkeypatch, ready):
     monkeypatch.setattr(app, "Run", _FakeRun)
+    monkeypatch.setattr(app, "take_lock", lambda pid, agent, step: pathlib.Path(os.devnull))
     monkeypatch.setattr(app, "load", lambda pid: {})
     monkeypatch.setattr(app, "step_args", lambda p, a, s: [])
     names = list(app.MODS["review"].STEPS)
@@ -903,3 +904,27 @@ def test_the_chain_waits_for_every_parallel_sibling_and_never_restarts_a_failed_
     b.state = "failed"
     m.finished(a)
     assert started == []  # a sibling failed: nothing is restarted for you
+
+
+def test_a_step_lock_is_shared_between_processes_and_stale_ones_are_taken_over(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "PROJECTS", tmp_path)
+    (tmp_path / "p1").mkdir()
+    monkeypatch.setattr(app, "pdir", lambda pid: tmp_path / pid)
+    f = app.take_lock("p1", "review", "security")
+    assert f.read_text() == str(os.getpid())
+    f.write_text(str(os.getppid()))  # held by another live process (our parent)
+    with pytest.raises(ValueError, match="another window or server"):
+        app.take_lock("p1", "review", "security")
+    app.take_lock("p1", "review", "cost")  # a different step is free
+    f.write_text("999999999")  # its process is gone: stale, taken over
+    assert app.take_lock("p1", "review", "security").read_text() == str(os.getpid())
+
+
+def test_a_finished_run_releases_its_lock(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "pdir", lambda pid: tmp_path)
+    m = app.Manager()
+    f = app.take_lock("p", "review", "cost")
+    run = _FakeRun("p", "review", "cost", [])
+    run.lock = f
+    m.finished(run)
+    assert not f.exists()

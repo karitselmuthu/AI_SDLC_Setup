@@ -662,7 +662,7 @@ class Run:
 
     def __init__(self, pid, agent, step, args, auto=False, recheck=None):
         self.pid, self.agent, self.step, self.auto, self.recheck = pid, agent, step, auto, recheck
-        self.state, self.pending, self.log, self.rc, self.buf = "running", None, [], None, ""
+        self.state, self.pending, self.log, self.rc, self.buf, self.lock = "running", None, [], None, "", None
         self.started = time.time()
         env = dict(os.environ, SDLC_WORKSPACE=str(pdir(pid)), PYTHONUNBUFFERED="1")
         self.proc = subprocess.Popen(build_cmd(agent, step, args), cwd=str(pdir(pid)), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -722,6 +722,40 @@ class Run:
 PARALLEL = {"review": ["correctness", "interfaces", "security", "reliability", "accessibility", "cost"]}
 
 
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # exists, not ours
+
+
+def take_lock(pid, agent, step):
+    """One lock file per project and step, shared by every server and tab on this machine. It names the process that holds it;
+    a lock whose process has died (crash, kill) is stale and is taken over. Returns the path, or raises ValueError."""
+    d = pdir(pid) / ".locks"
+    d.mkdir(exist_ok=True)
+    f = d / f"{agent}-{step}.lock"
+    for _ in range(2):
+        try:
+            fd = os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                owner = int(f.read_text().strip() or 0)
+            except (OSError, ValueError):
+                owner = 0
+            if owner and owner != os.getpid() and _alive(owner):
+                raise ValueError(f"That step is already running in another window or server (process {owner}).")
+            f.unlink(missing_ok=True)  # stale: its process is gone (or it is ours and no run holds it)
+            continue
+        with os.fdopen(fd, "w") as h:
+            h.write(str(os.getpid()))
+        return f
+    raise ValueError("Could not lock that step; try again.")
+
+
 class Manager:
     def __init__(self):
         self.runs = {}  # project id -> the runs of the current batch (one, or several for a parallel group)
@@ -756,16 +790,30 @@ class Manager:
                 raise ValueError("An earlier step must be approved first.")
             if not busy:
                 self.runs[pid] = []
-            first = Run(pid, agent, step, step_args(load(pid), agent, step), auto, recheck)
+            lock = take_lock(pid, agent, step)
+            try:
+                first = Run(pid, agent, step, step_args(load(pid), agent, step), auto, recheck)
+            except BaseException:
+                lock.unlink(missing_ok=True)
+                raise
+            first.lock = lock
             self.runs[pid].append(first)
             if auto and recheck is None and step in group:  # "Run all": the other ready steps of the group start with it
                 for x in steps_status(pid, agent):
                     if x["name"] in group and x["name"] != step and x["ready"] and x["status"] not in ("approved", "skipped") \
                             and not x["suggest"] and not any(r.step == x["name"] for r in self.runs[pid]):
-                        self.runs[pid].append(Run(pid, agent, x["name"], step_args(load(pid), agent, x["name"]), auto, None))
+                        try:
+                            lk = take_lock(pid, agent, x["name"])
+                        except ValueError:
+                            continue  # another window has that sibling; leave it to them
+                        r = Run(pid, agent, x["name"], step_args(load(pid), agent, x["name"]), auto, None)
+                        r.lock = lk
+                        self.runs[pid].append(r)
             return first
 
     def finished(self, run):
+        if getattr(run, "lock", None):
+            run.lock.unlink(missing_ok=True)
         if not (run.auto and run.state == "done"):
             return
         if any(r is not run and (r.state in ("running", "awaiting") or r.state in ("failed", "stopped")) for r in self.of(run.pid)):
