@@ -49,6 +49,10 @@ DOC_KINDS = ("aws", "waiver", "issues", "meeting", "release", "sre", "evidence",
 MAX_UPLOAD = 5_000_000
 MAX_BODY = 12_000_000
 TOKEN = secrets.token_urlsafe(24)
+# Scripts and agents that drive the page use this token instead, so the record can tell a click on the page from a driver.
+# It is a label, not a login: the file is readable by anyone who can read this folder.
+OPERATOR_TOKEN = secrets.token_urlsafe(24)
+OPERATOR_TOKEN_FILE = ROOT / "web" / ".operator-token"
 LOCK = threading.RLock()
 
 LABELS = {
@@ -444,6 +448,13 @@ def steps_status(pid, agent):
     return out
 
 
+def record_answer(pid, run, role, answer, source):
+    """Append-only record of who answered each prompt: source is "page" (a click on the page) or "operator" (a driver script with the operator token)."""
+    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=run.agent, step=run.step, role=role, answer=answer, source=source)
+    with open(pdir(pid) / "answers.log", "a") as f:
+        f.write(json.dumps(row) + "\n")
+
+
 def inbox():
     """Every decision waiting on a person, across all projects, from the ledger (same check as the stage pages) and from runs stopped at a prompt.
     ponytail: Review dispositions and the coder hand-off decision are not listed yet; they are still decided on their own pages."""
@@ -714,11 +725,11 @@ class Run:
                 self.state = "done" if self.rc == 0 else "failed"
         MANAGER.finished(self)
 
-    def respond(self, answer, feedback=""):
+    def respond(self, answer, feedback="", source="page"):
         with LOCK:
             if not self.pending:
                 raise ValueError("Nothing is waiting for an answer.")
-            self.log.append(f"[you] {'approved' if answer == 'y' else 'sent back'}: {self.pending['role']}"
+            self.log.append(f"[{'operator' if source == 'operator' else 'you'}] {'approved' if answer == 'y' else 'sent back'}: {self.pending['role']}"
                             + (f" ({' '.join(feedback.split())[:200]})" if answer == "n" else ""))
             self.pending, self.buf, self.state = None, "", "running"
             self.proc.stdin.write((answer + "\n").encode())
@@ -963,7 +974,12 @@ class Handler(BaseHTTPRequestHandler):
             if origin and origin != f"http://{host}":
                 self._send(403, {"error": "Cross-site request refused."})
                 return False
-            if not hmac.compare_digest(self.headers.get("X-Token", ""), TOKEN):
+            tok = self.headers.get("X-Token", "")
+            if hmac.compare_digest(tok, TOKEN):
+                self.source = "page"
+            elif hmac.compare_digest(tok, OPERATOR_TOKEN):
+                self.source = "operator"
+            else:
                 self._send(403, {"error": "Missing or wrong token. Reload the page."})
                 return False
         return True
@@ -1049,7 +1065,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Nothing is waiting for an answer.")
                 if data["answer"] == "n" and not (data.get("feedback") or "").strip():
                     raise ValueError("Say what should change when you send a draft back.")
-                run.respond(data["answer"], data.get("feedback") or "")
+                role = (run.pending or {}).get("role", "")
+                run.respond(data["answer"], data.get("feedback") or "", self.source)
+                record_answer(pid, run, role, data["answer"], self.source)
                 return self._send(200, {"ok": True})
             if act == "stop":
                 for q in MANAGER.active_runs(pid):
@@ -1072,6 +1090,8 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     port = int(args[args.index("--port") + 1]) if "--port" in args else 8765
     srv = make_server(port)
+    OPERATOR_TOKEN_FILE.write_text(OPERATOR_TOKEN)
+    OPERATOR_TOKEN_FILE.chmod(0o600)
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     print(f"AI SDLC web page: {url}\nProjects are stored in {PROJECTS}\nPress Ctrl+C to stop. Runs that are waiting for you stay at their prompt until you answer.")
     if "--no-open" not in args:

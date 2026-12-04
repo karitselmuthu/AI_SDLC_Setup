@@ -9,3 +9,4 @@ qa/briefs/
 review/briefs/
 .DS_Store
 .idea/
+web/.operator-token

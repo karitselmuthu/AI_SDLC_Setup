@@ -940,3 +940,17 @@ def test_inbox_lists_documents_awaiting_sign_off_across_projects(web, tmp_path):
     (briefs / file).write_text("# Draft\n")
     st, items = web("GET", "/api/inbox")
     assert {x["project"] for x in items} == {ids[1]} and items[0]["kind"] == "approve" and items[0]["roles"]
+
+
+def test_the_answer_log_tells_a_click_on_the_page_from_a_driver_with_the_operator_token(web, tmp_path):
+    pid = new(web)
+    run(web, pid)
+    awaiting(web, pid)
+    assert web("POST", f"/api/projects/{pid}/respond", dict(answer="y"))[0] == 200  # a click on the page
+    wait(lambda: view(web, pid)["run"]["state"] == "done")
+    run(web, pid)  # next step: discover
+    awaiting(web, pid)
+    assert web("POST", f"/api/projects/{pid}/respond", dict(answer="y"), token=False, headers={"X-Token": app.OPERATOR_TOKEN})[0] == 200
+    rows = [json.loads(x) for x in (tmp_path / "projects" / pid / "answers.log").read_text().splitlines()]
+    assert [r["source"] for r in rows] == ["page", "operator"] and rows[0]["role"] == A.ACCOUNT
+    assert web("POST", f"/api/projects/{pid}/respond", dict(answer="y"), token=False, headers={"X-Token": "wrong"})[0] == 403
