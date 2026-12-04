@@ -444,6 +444,25 @@ def steps_status(pid, agent):
     return out
 
 
+def inbox():
+    """Every decision waiting on a person, across all projects, from the ledger (same check as the stage pages) and from runs stopped at a prompt.
+    ponytail: Review dispositions and the coder hand-off decision are not listed yet; they are still decided on their own pages."""
+    out = []
+    for f in sorted(PROJECTS.glob("*/project.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+        p = json.loads(f.read_text())
+        skip = NOTES.get(p.get("kind", "existing"), {})
+        for r in MANAGER.of(p["id"]):
+            if r.state == "awaiting" and r.pending:
+                out.append(dict(project=p["id"], name=p["name"], agent=r.agent, step=r.step, kind="answer", what="A running step is waiting for an answer", roles=[r.pending["role"]]))
+        for agent, *_ in PIPELINE:
+            if agent in MODS and agent not in skip:
+                for s in steps_status(p["id"], agent):
+                    if s["status"] in ("draft", "partial"):
+                        out.append(dict(project=p["id"], name=p["name"], agent=agent, step=s["name"], kind="approve", what=f"{s['label']}: {s['file']}",
+                                        roles=[x["role"] for x in s["roles"] if not x["approved"]]))
+    return out
+
+
 _SUG = {}  # (pid, agent, step) -> (time, reason): the rules read files and scan a repository, so do not repeat that on every poll
 
 
@@ -970,6 +989,8 @@ class Handler(BaseHTTPRequestHandler):
                     items.append(dict(id=p["id"], name=p["name"], created=p["created"], kind=p.get("kind", "existing"), done=done, total=total,
                                       updated=datetime.fromtimestamp(f.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")))
                 return self._send(200, items)
+            if u.path == "/api/inbox":
+                return self._send(200, inbox())
             m = re.fullmatch(r"/api/projects/([^/]+)", u.path)
             if m:
                 return self._send(200, project_view(m.group(1)))

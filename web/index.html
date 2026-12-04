@@ -50,7 +50,7 @@ summary{cursor:pointer;font-weight:600}
 <aside><button id="homeBtn" style="width:100%;margin-bottom:6px">All projects</button><button class="primary" id="newBtn" style="width:100%">+ New project</button><ul class="plist" id="plist"></ul>
 <p class="muted">Local page: it listens only on this computer. Anyone using this browser can approve.</p></aside>
 <main>
-<section id="home" class="card" hidden><h2>All projects</h2><div id="homeList"></div></section>
+<section id="home" class="card" hidden><h2>Waiting for a decision</h2><div id="inboxList"></div><h2 style="margin-top:18px">All projects</h2><div id="homeList"></div></section>
 <section id="newForm" class="card">
   <h2>New project</h2>
   <label for="nName">Project name</label><input id="nName" maxlength="80" placeholder="e.g. Smart Meeting Assistant">
@@ -106,7 +106,8 @@ while(i<lines.length){const l=lines[i];
 return out.join("")}
 async function listProjects(){const items=await api("GET","/api/projects");const ul=$("plist");ul.replaceChildren(...items.map(p=>h("li",{},h("button",{class:p.id===cur?"on":"",onclick:()=>select(p.id)},p.name))))}
 function showNew(){cur=null;view=null;history.replaceState(null,"","#new");$("home").hidden=true;$("newForm").hidden=false;$("projectView").hidden=true;listProjects()}
-async function showHome(){cur=null;view=null;history.replaceState(null,"","#");$("home").hidden=false;$("newForm").hidden=true;$("projectView").hidden=true;const items=await api("GET","/api/projects");listProjects();
+async function showHome(){cur=null;view=null;history.replaceState(null,"","#");$("home").hidden=false;$("newForm").hidden=true;$("projectView").hidden=true;const items=await api("GET","/api/projects");listProjects();const inbox=await api("GET","/api/inbox");
+ $("inboxList").replaceChildren(...(inbox.length?inbox.map(x=>h("div",{class:"row",style:"padding:8px 0;border-top:1px solid var(--line)"},h("div",{class:"grow"},h("b",{},x.name)," ",h("span",{class:"pill"},x.agent)," ",x.what),h("div",{class:"muted"},(x.kind==="answer"?"Answer needed from: ":"Needs approval from: ")+x.roles.join(", ")),h("button",{class:"primary",onclick:async()=>{await select(x.project);openAgent=x.agent;await refresh()}},"Open"))):[h("div",{class:"muted"},"Nothing is waiting for a person.")]));
  $("homeList").replaceChildren(...(items.length?items.map(p=>h("div",{class:"row",style:"padding:8px 0;border-top:1px solid var(--line)"},h("div",{class:"grow"},h("b",{},p.name)," ",h("span",{class:"pill"},p.kind==="new"?"new project":"existing project")),h("div",{class:"muted"},`${p.done} of ${p.total} steps done`),h("div",{class:"muted"},"updated "+(p.updated||"").replace("T"," ").replace("+00:00"," UTC")),h("button",{class:"primary",onclick:()=>select(p.id)},"Open"))):[h("div",{class:"muted"},"No projects yet. Use New project.")]))}
 $("homeBtn").onclick=showHome;
 async function select(id){cur=id;view=null;openAgent=null;needKey=handKey="";setupFor=null;history.replaceState(null,"","#"+id);$("home").hidden=true;$("newForm").hidden=true;$("projectView").hidden=false;await refresh();listProjects()}

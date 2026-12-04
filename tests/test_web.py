@@ -928,3 +928,15 @@ def test_a_finished_run_releases_its_lock(tmp_path, monkeypatch):
     run.lock = f
     m.finished(run)
     assert not f.exists()
+
+
+def test_inbox_lists_documents_awaiting_sign_off_across_projects(web, tmp_path):
+    ids = [new(web, "One"), new(web, "Two")]
+    st, items = web("GET", "/api/inbox")
+    assert st == 200 and items == []  # nothing drafted yet
+    briefs = tmp_path / "projects" / ids[1] / "architect" / "briefs"
+    briefs.mkdir(parents=True, exist_ok=True)
+    file = next(iter(app.MODS["architect"].STEPS.values()))[1]
+    (briefs / file).write_text("# Draft\n")
+    st, items = web("GET", "/api/inbox")
+    assert {x["project"] for x in items} == {ids[1]} and items[0]["kind"] == "approve" and items[0]["roles"]
