@@ -580,15 +580,18 @@ def inbox():
     for f in sorted(PROJECTS.glob("*/project.json"), key=lambda x: x.stat().st_mtime, reverse=True):
         p = json.loads(f.read_text())
         skip = NOTES.get(p.get("kind", "existing"), {})
-        for r in MANAGER.of(p["id"]):
-            if r.state == "awaiting" and r.pending:
-                out.append(dict(project=p["id"], name=p["name"], agent=r.agent, step=r.step, kind="answer", what="A running step is waiting for an answer", roles=[r.pending["role"]]))
+        mine = []
         for agent, *_ in PIPELINE:
             if agent in MODS and agent not in skip:
                 for s in steps_status(p["id"], agent):
                     if s["status"] in ("draft", "partial"):
-                        out.append(dict(project=p["id"], name=p["name"], agent=agent, step=s["name"], kind="approve", what=f"{s['label']}: {s['file']}",
-                                        roles=[x["role"] for x in s["roles"] if not x["approved"]]))
+                        mine.append(dict(project=p["id"], name=p["name"], agent=agent, step=s["name"], kind="approve", what=f"{s['label']}: {s['file']}",
+                                         roles=[x["role"] for x in s["roles"] if not x["approved"]]))
+        listed = {(x["agent"], x["step"]) for x in mine}
+        for r in MANAGER.of(p["id"]):  # a run waiting at its prompt for a step already listed above is the same decision
+            if r.state == "awaiting" and r.pending and (r.agent, r.step) not in listed:
+                out.append(dict(project=p["id"], name=p["name"], agent=r.agent, step=r.step, kind="answer", what="A running step is waiting for an answer", roles=[r.pending["role"]]))
+        out += mine
     return out
 
 
@@ -618,7 +621,7 @@ def project_rows():
             pend = [r for r in live if r.state == "awaiting" and r.pending]
             state = "done" if n_ok == len(st) else "needs" if ask or pend else "running" if live else "todo"
             stages.append(dict(agent=agent, name=short, state=state))
-            waiting += len(ask) + len(pend)
+            waiting += len({s["name"] for s in ask} | {r.step for r in pend})  # one step is one decision, even when a run waits at its prompt too
             if state != "done" and not current:
                 nxt = next((s for s in st if s["status"] not in ("approved", "skipped")), None)
                 label = nxt["label"] if nxt else ""

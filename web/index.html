@@ -360,7 +360,7 @@ function render(){const p=view.project;const pending=!!(view.run&&view.run.pendi
  $("log").textContent=view.run&&view.run.log.length?view.run.log.join("\n"):"Nothing has run yet.";$("log").scrollTop=1e9}
 const TITLES={triage:"Triage",architect:"Architect",coder:"Coder",review:"Review",qa:"QA",release:"Release",sre:"SRE"};
 const fmt=n=>n>=1e6?(n/1e6).toFixed(2)+"M":n>=1e3?(n/1e3).toFixed(1)+"k":String(n);
-function drawOverall(){let a=0,t=0;for(const s of view.pipeline){const x=view.tracks[s.agent];if(!x)continue;a+=x.approved+x.skipped;t+=x.total}
+function drawOverall(){let a=0,t=0;const ST=stageStates();for(const s of view.pipeline){const x=view.tracks[s.agent];if(!x||ST[s.agent]==="notreq")continue;a+=x.approved+x.skipped;t+=x.total}
  const u=view.usage&&view.usage.total;
  $("povr").replaceChildren(h("div",{class:"muted"},"Overall progress"),h("div",{},h("b",{},pct(a,t)+"%")," ",h("span",{class:"muted"},`${a} of ${t} steps`)),h("div",{class:"bar",style:"margin:6px 0 4px"},h("i",{style:`width:${pct(a,t)}%`})),h("div",{class:"muted"},u&&u.calls?`$${u.usd.toFixed(2)} spent · ${u.calls} model calls`:"No model spend yet"))}
 function drawStepper(){const ST=stageStates();

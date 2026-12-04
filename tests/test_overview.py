@@ -35,3 +35,21 @@ def test_a_project_with_every_required_stage_approved_is_completed_and_released(
     monkeypatch.setattr(app, "steps_status", lambda p, agent: [dict(name="only", label="Only", status="approved", roles=[], ready=True, suggest="")])
     r = _row(web, pid)
     assert r["completed"] and r["released"] and r["done"] == r["total"] and r["current"] == "All stages approved"
+
+
+def test_a_step_waiting_at_its_prompt_and_in_the_ledger_is_one_decision(web, monkeypatch):
+    pid = new(web)
+    real = app.steps_status
+
+    def fake(p, agent):
+        st = real(p, agent)
+        if agent == "architect":
+            st[0] = dict(st[0], status="draft", roles=[dict(role="Account lead (fit)", approved=False)])
+        return st
+
+    run = type("R", (), dict(agent="architect", step=real(pid, "architect")[0]["name"], state="awaiting", pending={"role": "Account lead (fit)"}))()
+    monkeypatch.setattr(app, "steps_status", fake)
+    monkeypatch.setattr(app.MANAGER, "of", lambda p: [run])
+    assert _row(web, pid)["waiting"] == 1
+    mine = [x for x in web("GET", "/api/inbox")[1] if x["project"] == pid]
+    assert len(mine) == 1 and mine[0]["kind"] == "approve"
