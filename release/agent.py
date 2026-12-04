@@ -27,6 +27,7 @@ HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "release" if os.environ.get(
 PROMPTS = CODE.parent / "docs" / "release"
 sys.path.insert(0, str(CODE.parent))
 
+import audit  # noqa: E402
 import core  # noqa: E402
 from core import ask, flagged, false_approval, approve  # noqa: E402
 from architect import baseline  # noqa: E402
@@ -353,10 +354,15 @@ def readiness_text(briefs):
 def run_cmd(cmd, cwd, timeout=900):
     t = time.time()
     try:
+        audit.log("tool_call", "release-agent", "start", scrub(cmd), cwd, strict=True)  # no record, no action
+    except OSError:
+        return dict(cmd=scrub(cmd), rc="audit-failed", secs=0, out="", tail="Not run: the audit log could not be written.")
+    try:
         r = subprocess.run(cmd, shell=True, cwd=str(cwd), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
         rc, out = r.returncode, r.stdout + r.stderr
     except subprocess.TimeoutExpired:
         rc, out = "timeout", ""
+    audit.log("tool_call", "release-agent", "end", scrub(cmd), f"rc={rc}")
     return dict(cmd=scrub(cmd), rc=rc, secs=round(time.time() - t, 1), out=out, tail=scrub("\n".join(out.splitlines()[-12:]))[:1200])
 
 

@@ -10,6 +10,8 @@ import pathlib
 import shutil
 from datetime import datetime, timezone
 
+import audit
+
 
 def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
@@ -20,6 +22,7 @@ def log_approval(briefs, step, path, reviewer):
     path = pathlib.Path(path)
     with (pathlib.Path(briefs) / "approvals.log").open("a") as f:
         f.write(json.dumps(dict(step=step, file=path.name, sha256=sha256(path), reviewer=reviewer)) + "\n")
+    audit.log("approval", reviewer, "approve", f"{step}:{path.name}", sha256(path)[:16], where=audit.near(briefs))
 
 
 def log_skip(briefs, step, path, person, reason):
@@ -28,6 +31,7 @@ def log_skip(briefs, step, path, person, reason):
     path = pathlib.Path(path)
     with (pathlib.Path(briefs) / "approvals.log").open("a") as f:
         f.write(json.dumps(dict(step=step, file=path.name, sha256=sha256(path), reviewer=f"SKIPPED by {person}", skipped=True, reason=reason)) + "\n")
+    audit.log("skip", person, "skip", f"{step}:{path.name}", str(reason)[:200], where=audit.near(briefs))
 
 
 def skipped(briefs, file):

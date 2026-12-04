@@ -10,6 +10,8 @@ import sys
 import time
 import uuid
 
+import audit
+
 RO = "Read,Grep,Glob"
 DENY = ["Read(.env*)", "Edit(.env*)", "Write(.env*)", "Edit(.github/**)", "Write(.github/**)",
         "Bash(git push:*)", "Bash(rm -rf:*)"]  # applies to every agent
@@ -66,6 +68,7 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
     except ValueError:
         return out  # not JSON (an error message): hand it back as before, so the callers' "no usable document" guard still sees it
     record(agent, d, time.time() - t0, model, cfg["role"])
+    audit.log("model_call", agent, " ".join(sys.argv[1:2]) or "-", model or "default", f"${d.get('total_cost_usd') or 0:.4f}")
     return d.get("result") or ""
 
 

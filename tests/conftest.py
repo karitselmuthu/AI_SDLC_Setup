@@ -1,0 +1,7 @@
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _audit_log_in_tmp(tmp_path, monkeypatch):
+    """Tests must not write into the real audit log."""
+    monkeypatch.setenv("SDLC_AUDIT_LOG", str(tmp_path / "audit-test.jsonl"))

@@ -32,6 +32,7 @@ HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "coder" if os.environ.get("S
 PROMPTS = CODE.parent / "docs" / "coder"  # the prompt for each step, and samples/
 sys.path.insert(0, str(CODE.parent))  # so `import core` works when run as a script
 
+import audit  # noqa: E402
 import core  # noqa: E402
 from core import approve, ask, flagged, false_approval  # noqa: E402
 from architect import baseline  # noqa: E402
@@ -398,6 +399,7 @@ def run_checks(repo, cmds, timeout=600):
             rc, text = r.returncode, r.stdout + r.stderr
         except subprocess.TimeoutExpired:
             rc, text = "timeout", f"stopped after {timeout} seconds"
+        audit.log("tool_call", "check-runner", "run", c[:200], f"rc={rc}")
         out.append(dict(cmd=c, rc=rc, secs=round(time.time() - t, 1), tail="\n".join(text.splitlines()[-25:])[-3000:],
                         env=env_failure(rc, text) if rc != 0 else ""))
     return out

@@ -13,6 +13,7 @@ import time
 
 import pytest
 
+import audit
 from architect import agent as A, baseline
 from coder import agent as C
 import test_handoff as TH
@@ -978,3 +979,17 @@ def test_budget_warns_at_80_percent_and_stops_new_steps_at_100(web, tmp_path):
     assert st == 400 and "budget of $10.00 is used up" in e["error"]
     web("POST", f"/api/projects/{pid}/settings", dict(budget_usd=""))  # an empty limit means no limit
     assert view(web, pid)["budget"] is None
+
+
+def test_the_audit_log_records_runs_and_answers_with_who_and_stays_verifiable(web, tmp_path, monkeypatch):
+    monkeypatch.delenv("SDLC_AUDIT_LOG", raising=False)
+    pid = new(web)
+    run(web, pid)
+    awaiting(web, pid)
+    web("POST", f"/api/projects/{pid}/respond", dict(answer="y"), token=False, headers={"X-Token": app.OPERATOR_TOKEN})
+    wait(lambda: view(web, pid)["run"]["state"] == "done")
+    f = tmp_path / "projects" / pid / "audit.jsonl"
+    rows = [json.loads(x) for x in f.read_text().splitlines()]
+    assert [(r["kind"], r["actor"]) for r in rows if r["kind"] in ("run", "answer")] == [("run", "page"), ("answer", "operator")]
+    assert any(r["kind"] == "approval" for r in rows)  # the ledger write made by the agent process lands in the same file
+    assert audit.verify(f) == (True, len(rows))

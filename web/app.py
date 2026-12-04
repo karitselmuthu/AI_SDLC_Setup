@@ -37,6 +37,7 @@ from release import agent as release_agent  # noqa: E402
 from sre import agent as sre_agent  # noqa: E402
 from triage import agent as triage_agent  # noqa: E402
 from review import agent as review_agent  # noqa: E402
+import audit  # noqa: E402
 import skipplan  # noqa: E402
 from coder import adapters  # noqa: E402
 
@@ -475,6 +476,7 @@ def record_answer(pid, run, role, answer, source):
     row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=run.agent, step=run.step, role=role, answer=answer, source=source)
     with open(pdir(pid) / "answers.log", "a") as f:
         f.write(json.dumps(row) + "\n")
+    audit.log("answer", source, "approve" if answer == "y" else "send back", f"{run.agent}:{run.step}", role, where=pdir(pid) / "audit.jsonl")
 
 
 def inbox():
@@ -1082,6 +1084,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": "Nothing to run: every step is approved, or the next one is waiting on an earlier step."})
                 pick = [x for x in data.get("recheck") or [] if x in MODS.get(agent, type("M", (), dict(STEPS={}))).STEPS]
                 MANAGER.start(pid, agent, step, bool(data.get("auto")), pick[1:] if pick else None)
+                audit.log("run", self.source, "start", f"{agent}:{step}", "auto" if data.get("auto") else "manual", where=pdir(pid) / "audit.jsonl")
                 return self._send(200, {"started": step})
             run = MANAGER.current(pid)
             if act == "respond":

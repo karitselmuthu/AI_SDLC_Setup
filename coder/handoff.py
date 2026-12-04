@@ -14,6 +14,8 @@ import re
 import sys
 from datetime import datetime, timezone
 
+import audit
+
 REVIEWER = "Reviewer (a senior developer or designated reviewer, who makes the merge decision)"
 DECISIONS = {"approve": "approves merging", "changes": "requests changes", "reject": "rejects the change", "later": "has not decided"}
 
@@ -190,4 +192,5 @@ def record(briefs, package, branch, head, i, decision, name, reason):
                start_commit=head, reason=(reason or "").strip(), known_issues_at_decision=needs_reason(i), merged_by_agent=False)
     with open(pathlib.Path(briefs) / "handoff-decisions.log", "a") as f:
         f.write(json.dumps(rec) + "\n")
+    audit.log("decision", name.strip(), decision, f"handoff:{branch}", rec["package_sha256"][:16], where=audit.near(briefs))
     return rec
