@@ -1,5 +1,6 @@
 """Shared plumbing for all agents: run one agent via the `claude` CLI with its own role,
 tool limits and session, plus the human-approval prompt. Each agent registers itself in AGENTS."""
+import hashlib
 import json
 import os
 import pathlib
@@ -31,12 +32,14 @@ def usage_log():
     return pathlib.Path(root) / "usage.jsonl" if root else pathlib.Path(__file__).resolve().parent / "usage.jsonl"
 
 
-def record(agent, d, secs):
-    """One line per model call: who, which step (from the command line), real token counts and cost reported by the CLI."""
+def record(agent, d, secs, requested="", role=""):
+    """One line per model call: who, which step (from the command line), real token counts and cost reported by the CLI,
+    the model that answered and a short hash of the agent's role text (so a document can be traced to the exact prompt and model)."""
     u = d.get("usage") or {}
     row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=agent, step=" ".join(sys.argv[1:2]) and f"{pathlib.Path(sys.argv[0]).parent.name}:{sys.argv[1]}",
                input=u.get("input_tokens", 0), cache_write=u.get("cache_creation_input_tokens", 0), cache_read=u.get("cache_read_input_tokens", 0),
-               output=u.get("output_tokens", 0), usd=round(d.get("total_cost_usd") or 0, 4), turns=d.get("num_turns"), secs=round(secs, 1))
+               output=u.get("output_tokens", 0), model=",".join(d.get("modelUsage") or {}) or requested or "default",
+               prompt=hashlib.sha256(role.encode()).hexdigest()[:12], usd=round(d.get("total_cost_usd") or 0, 4), turns=d.get("num_turns"), secs=round(secs, 1))
     try:
         with open(usage_log(), "a") as f:
             f.write(json.dumps(row) + "\n")
@@ -53,6 +56,7 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
            *(["--allowedTools", *[a.format(test=TEST_CMD) for a in cfg["allow"]]] if "allow" in cfg else []),
            *[x for d in EXTRA_DIRS for x in ("--add-dir", d)],
            *(["--session-id", sid, "--append-system-prompt", cfg["role"]] if new else ["--resume", sid])]
+    model = ""
     if model := os.environ.get(f"SDLC_MODEL_{agent.upper()}") or os.environ.get("SDLC_MODEL"):  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
         cmd += ["--model", model]
     t0 = time.time()
@@ -61,7 +65,7 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
         d = json.loads(out)
     except ValueError:
         return out  # not JSON (an error message): hand it back as before, so the callers' "no usable document" guard still sees it
-    record(agent, d, time.time() - t0)
+    record(agent, d, time.time() - t0, model, cfg["role"])
     return d.get("result") or ""
 
 

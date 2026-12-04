@@ -38,3 +38,13 @@ def test_the_report_adds_up_by_step(tmp_path):
     (tmp_path / "usage.jsonl").write_text("\n".join(map(json.dumps, rows)))
     out = subprocess.run([sys.executable, str(core.pathlib.Path(core.__file__).parent / "tokens.py"), str(tmp_path)], capture_output=True, text=True).stdout
     assert "qa:scope" in out and "all input-side tokens: 205; output tokens: 30" in out and "0.15" in out
+
+
+def test_record_names_the_model_and_hashes_the_role(tmp_path, monkeypatch):
+    import core
+    monkeypatch.setenv("SDLC_WORKSPACE", str(tmp_path))
+    core.record("a", {"modelUsage": {"claude-haiku-5-5": {}}}, 1, "haiku", "role one")
+    core.record("a", {}, 1, "", "role two")
+    r1, r2 = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    assert r1["model"] == "claude-haiku-5-5" and r2["model"] == "default"
+    assert len(r1["prompt"]) == 12 and r1["prompt"] != r2["prompt"]
