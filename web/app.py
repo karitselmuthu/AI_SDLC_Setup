@@ -592,6 +592,56 @@ def inbox():
     return out
 
 
+def project_rows():
+    """One row per project for the overview: progress, where each stage stands (done, needs a person, running, todo, not required), the current step and who it
+    waits on, spend against the budget, and whether every required stage is approved. Reads the same ledgers as the stage pages."""
+    rows = []
+    for f in sorted(PROJECTS.glob("*/project.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+        p = json.loads(f.read_text())
+        pid, kind = p["id"], p.get("kind", "existing")
+        skip = NOTES.get(kind, {})
+        runs = MANAGER.of(pid)
+        stages, done, total, current, waiting, nstop = [], 0, 0, "", 0, 0
+        for agent, name, *_ in PIPELINE:
+            short = name.replace(" Agent", "")
+            if agent not in MODS or agent in skip:
+                stages.append(dict(agent=agent, name=short, state="notreq"))
+                continue
+            st = steps_status(pid, agent)
+            n_ok = sum(s["status"] in ("approved", "skipped") for s in st)
+            if agent == "triage" and n_ok == 0 and not any(x["kind"] == "issues" for x in p["docs"]):
+                stages.append(dict(agent=agent, name=short, state="notreq"))
+                continue
+            done, total = done + n_ok, total + len(st)
+            ask = [s for s in st if s["status"] in ("draft", "partial")]
+            live = [r for r in runs if r.agent == agent and r.state in ("running", "awaiting")]
+            pend = [r for r in live if r.state == "awaiting" and r.pending]
+            state = "done" if n_ok == len(st) else "needs" if ask or pend else "running" if live else "todo"
+            stages.append(dict(agent=agent, name=short, state=state))
+            waiting += len(ask) + len(pend)
+            if state != "done" and not current:
+                nxt = next((s for s in st if s["status"] not in ("approved", "skipped")), None)
+                label = nxt["label"] if nxt else ""
+                if ask:
+                    roles = [x["role"].split(" (")[0] for s in ask[:1] for x in s["roles"] if not x["approved"]]
+                    current = f"{short} · {ask[0]['label']}: waiting for {', '.join(roles) or 'a person'}"
+                elif pend:
+                    current = f"{short} · {pend[0].step}: waiting for {pend[0].pending['role'].split(' (')[0]}"
+                elif live:
+                    current = f"{short} · {live[0].step}: running"
+                else:
+                    current = f"{short} · next: {label}"
+        rel = next((s for s in stages if s["agent"] == "release"), None)
+        released = bool(rel and rel["state"] == "done")
+        completed = bool(total and done == total)
+        b = budget_state(pid, p)
+        rows.append(dict(id=pid, name=p["name"], created=p["created"], kind=kind, done=done, total=total, stages=stages, current=current or ("All stages approved" if completed else ""),
+                         waiting=waiting, usd=usage(pid)["total"]["usd"], budget=(b or {}).get("limit"), released=released, completed=completed,
+                         skipped_stages=[g[1].replace(" Agent", "") for g in PIPELINE if g[0] in skip],
+                         updated=datetime.fromtimestamp(f.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")))
+    return rows
+
+
 _SUG = {}  # (pid, agent, step) -> (time, reason): the rules read files and scan a repository, so do not repeat that on every poll
 
 
@@ -1155,17 +1205,7 @@ class Handler(BaseHTTPRequestHandler):
                 html = (ROOT / "web" / "index.html").read_text().replace("__TOKEN__", TOKEN)
                 return self._send(200, html, "text/html")
             if u.path == "/api/projects":
-                items = []
-                for f in sorted(PROJECTS.glob("*/project.json"), key=lambda x: x.stat().st_mtime, reverse=True):
-                    p = json.loads(f.read_text())
-                    req = [g for g in PIPELINE if g[0] not in NOTES.get(p.get("kind", "existing"), {})]
-                    done = total = 0
-                    for g in req:
-                        if g[0] in MODS:
-                            st = steps_status(p["id"], g[0])
-                            done, total = done + sum(s["status"] in ("approved", "skipped") for s in st), total + len(st)
-                    items.append(dict(id=p["id"], name=p["name"], created=p["created"], kind=p.get("kind", "existing"), done=done, total=total,
-                                      updated=datetime.fromtimestamp(f.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")))
+                items = project_rows()
                 return self._send(200, items)
             m = re.fullmatch(r"/api/projects/([^/]+)/evidence", u.path)
             if m:

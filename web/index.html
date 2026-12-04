@@ -38,7 +38,7 @@ h1,h2,h3{letter-spacing:-.01em}
 /* ---------- layout ---------- */
 .layout{display:grid;grid-template-columns:264px 1fr;min-height:calc(100vh - 58px)}
 aside.side{border-right:1px solid var(--line);background:var(--surface);padding:16px;position:sticky;top:58px;height:calc(100vh - 58px);overflow:auto;display:flex;flex-direction:column;gap:6px}
-main{padding:22px 28px 60px;max-width:1240px;width:100%;margin:0 auto;min-width:0}
+main{padding:22px 28px 60px;max-width:1440px;width:100%;margin:0;min-width:0}
 @media (max-width:900px){.layout{grid-template-columns:1fr}aside.side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}main{padding:16px}}
 .side-label{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin:14px 4px 4px}
 ul.plist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
@@ -62,6 +62,18 @@ button.ghost{background:transparent}
 button.sm{padding:4px 10px;font-size:13px}
 button.block{width:100%}
 button{white-space:nowrap}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}@media (max-width:700px){.tiles{grid-template-columns:repeat(2,1fr)}}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 16px}.tile b{display:block;font-size:24px;line-height:1.2}.tile span{font-size:12px;color:var(--mute)}.tile.hot b{color:var(--warn)}
+.okline{color:var(--ok);font-size:14px;margin:0 2px 14px}
+.list-row.proj{grid-template-columns:minmax(0,1.3fr) minmax(0,1.7fr) 92px 112px 92px;cursor:pointer;border-radius:8px}.list-row.proj:hover{background:var(--surface2)}.list-row.proj:focus-visible{outline:2px solid var(--accent)}
+.list-row.completed{opacity:.72}
+.segs{display:flex;gap:3px;margin-top:6px}.segs i{flex:1;height:6px;border-radius:3px;background:var(--todobg)}.segs i.done{background:var(--ok)}.segs i.needs{background:var(--warnLine)}.segs i.running{background:var(--accent)}.segs i.notreq{background:transparent;border:1px dashed var(--line)}
+.kind{font-size:11px;color:var(--faint);margin-left:4px}
+.chip-done{font-size:11px;background:var(--okbg);color:var(--ok);padding:1px 8px;border-radius:99px;margin-left:6px;font-weight:600}
+.num{text-align:right;font-variant-numeric:tabular-nums;font-size:13px;color:var(--mute)}
+.sdot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;background:var(--todobg);border:1px solid var(--line)}.sdot.needs{background:var(--warnLine);border-color:var(--warnLine)}.sdot.running{background:var(--accent);border-color:var(--accent)}.sdot.done{background:var(--ok);border-color:var(--ok)}
+ul.plist li.fin button{opacity:.65}
+#projSearch{width:100%;margin:2px 0 6px}
 .list-row.inbox{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) auto}
 input,textarea,select{font:inherit;font-size:14px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;transition:border-color .12s,box-shadow .12s}
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accentSoft)}
@@ -205,6 +217,7 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
   <button class="primary block" id="newBtn">+ New project</button>
   <button class="ghost block" id="homeBtn">All projects &amp; inbox</button>
   <div class="side-label">Projects</div>
+  <input id="projSearch" type="search" placeholder="Search projects" aria-label="Search projects" hidden>
   <ul class="plist" id="plist"></ul>
   <div class="side-foot">Local page: it listens only on this computer. Anyone using this browser can approve.</div>
 </aside>
@@ -213,7 +226,9 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
 <!-- ===== Home ===== -->
 <section id="home" hidden>
   <div class="page-head"><div class="grow"><h1>Overview</h1><p class="muted" style="margin:0">Decisions waiting for a person, and every project's progress.</p></div></div>
-  <div class="card"><h2>Waiting for a decision</h2><div id="inboxList"></div></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="okline" id="inboxOk" hidden>✓ No decisions waiting</div>
+  <div class="card" id="inboxCard" hidden><h2>Waiting for a decision</h2><div id="inboxList"></div></div>
   <div class="card"><h2>All projects</h2><div id="homeList"></div></div>
 </section>
 
@@ -292,14 +307,33 @@ while(i<lines.length){const l=lines[i];
  out.push(l.trim()?"<p style='margin:4px 0'>"+inl(l)+"</p>":"");i++}
 return out.join("")}
 const pct=(a,b)=>b?Math.round(100*a/b):0;
-async function listProjects(){const items=await api("GET","/api/projects");const ul=$("plist");
- ul.replaceChildren(...(items.length?items.map(p=>h("li",{},h("button",{class:p.id===cur?"on":"",onclick:()=>select(p.id)},h("span",{class:"pn"},p.name),
+const ago=t=>{const m=Math.max(0,(Date.now()-new Date(t))/6e4);return m<1?"just now":m<60?Math.round(m)+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" days ago"};
+const dotOf=p=>p.completed?"done":p.waiting?"needs":p.stages.some(x=>x.state==="running")?"running":"";
+const STX={done:"approved",needs:"waiting for a person",running:"running",todo:"not started",notreq:"not required"};
+let ITEMS=[];
+async function listProjects(){const items=await api("GET","/api/projects");ITEMS=items;const ul=$("plist"),q=$("projSearch");q.hidden=items.length<=8;const f=(q.value||"").toLowerCase();
+ const shown=[...items.filter(p=>!p.completed),...items.filter(p=>p.completed)].filter(p=>!f||p.name.toLowerCase().includes(f));
+ ul.replaceChildren(...(shown.length?shown.map(p=>h("li",{class:p.completed?"fin":""},h("button",{class:p.id===cur?"on":"",title:p.name,onclick:()=>select(p.id)},h("span",{class:"pn"},h("i",{class:"sdot "+dotOf(p)}),p.name),
   p.total?h("span",{class:"pm"},h("span",{class:"mini"},h("i",{style:`width:${pct(p.done,p.total)}%`})),`${p.done}/${p.total}`):"")))
-  :[h("li",{class:"muted",style:"padding:6px 10px"},"No projects yet.")]))}
+  :[h("li",{class:"muted",style:"padding:6px 10px"},items.length?"No match.":"No projects yet.")]));
+ if(!cur){const n=items.reduce((a,p)=>a+p.waiting,0);document.title=(n?`(${n}) `:"")+"AI SDLC Tracker"}
+ if(!$("home").hidden)drawHome(items)}
+$("projSearch").oninput=()=>listProjects();
+function projRow(p){const open=()=>select(p.id);
+ return h("div",{class:"list-row proj"+(p.completed?" completed":""),tabindex:"0",role:"link",onclick:open,onkeydown:ev=>{if(ev.key==="Enter")open()}},
+  h("div",{},h("b",{},p.name),p.completed?h("span",{class:"chip-done"},p.released?"Released":"Completed"):"",h("span",{class:"kind"},p.kind==="new"?"new":"existing"),h("div",{class:"muted",title:p.updated.replace("T"," ").replace("+00:00"," UTC")},"updated "+ago(p.updated))),
+  h("div",{},h("div",{class:"muted",style:"color:var(--ink)"},p.current||"—"),h("div",{class:"segs"},p.stages.map(x=>h("i",{class:x.state,title:`${x.name}: ${STX[x.state]}`})))),
+  h("div",{class:"num"},"$"+p.usd.toFixed(2),p.budget?h("div",{class:"muted",style:"font-size:11px"},"of $"+p.budget):""),
+  h("div",{class:"num",title:p.skipped_stages.length?`${p.skipped_stages.join(" and ")} ${p.skipped_stages.length>1?"are":"is"} not required for a ${p.kind} project yet, so it has fewer steps.`:""},`${p.done} of ${p.total} steps`),
+  h("button",{class:"sm",onclick:ev=>{ev.stopPropagation();open()}},"Open"))}
+function drawHome(items){const act=items.filter(p=>!p.completed),fin=items.filter(p=>p.completed),wait=items.reduce((a,p)=>a+p.waiting,0),usd=items.reduce((a,p)=>a+p.usd,0);
+ $("tiles").replaceChildren(...[["Active projects",act.length],["Decisions waiting",wait,wait?" hot":""],["Total spend","$"+usd.toFixed(2)],["Releases shipped",items.filter(p=>p.released).length]].map(([k,v,c])=>h("div",{class:"tile"+(c||"")},h("b",{},v),h("span",{},k))));
+ $("homeList").replaceChildren(...(items.length?[...act.map(projRow),...(fin.length?[h("div",{class:"side-label"},"Completed"),...fin.map(projRow)]:[])]:[h("div",{class:"empty"},"No projects yet. Use + New project.")]))}
 function showNew(){cur=null;view=null;history.replaceState(null,"","#new");$("home").hidden=true;$("newForm").hidden=false;$("projectView").hidden=true;$("hdrStatus").textContent="";listProjects()}
-async function showHome(){cur=null;view=null;history.replaceState(null,"","#");$("home").hidden=false;$("newForm").hidden=true;$("projectView").hidden=true;$("hdrStatus").textContent="";const items=await api("GET","/api/projects");listProjects();const inbox=await api("GET","/api/inbox");
- $("inboxList").replaceChildren(...(inbox.length?inbox.map(x=>h("div",{class:"list-row inbox"},h("div",{},h("b",{},x.name)," ",h("span",{class:"pill"},x.agent)," ",x.what),h("div",{class:"muted"},(x.kind==="answer"?"Answer needed from: ":"Needs approval from: ")+x.roles.join(", ")),h("button",{class:"primary sm",onclick:async()=>{await select(x.project);openAgent=x.agent;await refresh()}},"Open"))):[h("div",{class:"empty"},"✓ Nothing is waiting for a person.")]));
- $("homeList").replaceChildren(...(items.length?items.map(p=>h("div",{class:"list-row"},h("div",{},h("b",{},p.name)," ",h("span",{class:"pill"},p.kind==="new"?"new project":"existing project"),h("div",{class:"muted"},"updated "+(p.updated||"").replace("T"," ").replace("+00:00"," UTC"))),h("div",{class:"pm",style:"min-width:170px"},h("span",{class:"mini"},h("i",{style:`width:${pct(p.done,p.total)}%`})),`${p.done} of ${p.total} steps`),h("button",{class:"sm",onclick:()=>select(p.id)},"Open"))):[h("div",{class:"empty"},"No projects yet. Use + New project.")]))}
+async function showHome(){cur=null;view=null;history.replaceState(null,"","#");$("home").hidden=false;$("newForm").hidden=true;$("projectView").hidden=true;$("hdrStatus").textContent="";await listProjects();await drawInbox()}
+async function drawInbox(){const inbox=await api("GET","/api/inbox");
+ $("inboxCard").hidden=!inbox.length;$("inboxOk").hidden=!!inbox.length;
+ $("inboxList").replaceChildren(...inbox.map(x=>h("div",{class:"list-row inbox"},h("div",{},h("b",{},x.name)," ",h("span",{class:"pill"},x.agent)," ",x.what),h("div",{class:"muted"},(x.kind==="answer"?"Answer needed from: ":"Needs approval from: ")+x.roles.join(", ")),h("button",{class:"primary sm",onclick:async()=>{await select(x.project);openAgent=x.agent;await refresh()}},"Open"))))}
 $("homeBtn").onclick=showHome;
 async function select(id){cur=id;view=null;openAgent=null;needKey=handKey="";setupFor=null;history.replaceState(null,"","#"+id);$("home").hidden=true;$("newForm").hidden=true;$("projectView").hidden=false;await refresh();listProjects()}
 $("newBtn").onclick=showNew;
@@ -443,7 +477,7 @@ function handoffCard(){const hd=view.handoff,el=$("handoff");if(!hd){el.replaceC
   hd.decisions.length?h("div",{class:"muted",style:"margin-top:8px"},"Recorded: ",hd.decisions.map(d=>`${d.decision} by ${d.reviewer} (${d.time})`).join("; ")):""))}
 (async()=>{const items=await api("GET","/api/projects").catch(()=>[]);const want=location.hash.slice(1);
  if(items.find(p=>p.id===want))await select(want);else if(want==="new"||!items.length)showNew();else showHome()})();
-setInterval(()=>{refresh();if(!cur)listProjects()},2000);
+setInterval(()=>{refresh();if(!cur){listProjects();if(!$("home").hidden)drawInbox().catch(()=>{})}},2000);
 </script>
 </body>
 </html>
