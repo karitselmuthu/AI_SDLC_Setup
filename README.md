@@ -195,6 +195,8 @@ and the ticket, Release's to the code. The page records a hash of that at the cl
 `GET /api/projects/<id>/evidence` returns what a project's approvals cover: each stage's closing document with hash and approvers, the code fingerprint, the waivers
 in force and the stale steps. Approvals made from the command line, or before this existed, carry no hash and are never made stale by it.
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) draws the overview and the Engineering, Assurance and Operations views.
+The one-page project overview is the source file [docs/overview.html](docs/overview.html). To rebuild the PDF (kept out of the repository) after editing it, with Chrome installed:
+`"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --no-pdf-header-footer --print-to-pdf=AI_SDLC_Setup_Overview.pdf file://$PWD/docs/overview.html`
 
 ### Token and cost measurement
 
