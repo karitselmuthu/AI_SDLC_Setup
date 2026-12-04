@@ -643,17 +643,16 @@ Shown for the Architect; the Coding and QA agents use the same `STEPS` table pat
 
 ## Limits
 
-- The agents need the `claude` CLI and make real model calls, which cost money.
-- Output is a draft. Review it before it goes to a client.
-- The injection pre-scan reads text files only. A PDF or image with hidden instructions is not scanned by the code; only the rules and the read-only tools protect against it. The pre-scan matches phrases, so a cleverly worded attack can slip past it.
-- Prompt rules are instructions, not guarantees. The cases marked Prompt above depend on the model following them, so review the output.
-- Plain text, markdown and PDF sources are expected to work. Word files should be converted first. Reading a real architecture diagram image has not been tried.
-- The sample documents are made up.
-- The QA agent runs only the checks the stack adapters can run here. Anything else (for example performance, accessibility, security tools) is listed as a gap for a person or specialist, never reported as passed.
-- Only the Architect and Coding agents have been run step by step with the real model on a real project; the QA agent's steps 1 to 4 and a full run were checked on one small ticket, and the token and cost figures for the Architect and Coding agents are estimates.
-- The Triage agent reads files, not an issue tracker, and nothing forces the Architect to start from the approved scope yet. Readiness is a checklist of what is written down, not a judgment that the idea is good. It has been run once with the real model on made-up issues (about $0.08).
-- A waiver is a recorded decision, not proof that the risk is acceptable. The "second approver" is a second click on a page with no login, so one person can still give both approvals; the roles are recorded, the identities are not verified.
-- Skipping a step is available on the web page only, not from the command line. Release and SRE steps cannot be skipped.
-- The SRE agent reads snapshot files, not live monitoring: it is only as trustworthy as whoever collects them, and it cannot tell that evidence came from a different environment than the action. It has been run once with the real model on made-up incident data (5 model steps, about $1.14), not on a real service. Traces are not read yet. The page works on one selected incident at a time, and a closed incident is not reopened (open a new one). The incident split has been run with the real model on made-up data (one incident, a service refresh, a pin, a second incident; triage cost about $0.55), not on a real service. Documents in the same folder as an input are readable by the model.
-- The Release agent has been tested with canned model replies and one real run (a model-drafted record and plan, about $1.6 for 5 model calls) against fake local shell scripts, not a real deployment. Unsupported targets are reported, not blocked: there is no way yet to record a specialist's sign-off, so the Release Manager reads the warning and decides. It cannot verify a container image digest or read a build system, secret manager or monitoring tool: it runs the checks the approved plan names and records what they return. A Critical or High review finding blocks production and there is no waiver mechanism yet; a person must resolve it and re-run the review.
-- The Review agent has been checked with canned model replies and one real run on a small change. Its findings are drafts for a person: a model can still miss a defect, so it supports a human review and does not replace one.
+**What it is**
+- Every agent output is a draft for a person. Prompt rules are instructions, not guarantees, and a model can miss a defect, so review before anything goes to a client or to production.
+- The agents need the `claude` CLI and make real model calls, which cost money. Each call is capped at USD 2, a project can have a spend limit, and `usage.jsonl` records what was spent. The CLI's USD figure is an estimate.
+
+**What it cannot see**
+- The injection pre-scan reads text files and matches phrases. A PDF or image with hidden instructions, or a cleverly worded attack, can pass it; only the rules and the read-only tools protect against that. Word files should be converted first, and a real architecture diagram image has not been tried.
+- QA runs only the checks the stack adapters can run here. Performance, accessibility and security tools are listed as gaps for a person, never reported as passed.
+- Triage, SRE and Release read files and run the commands the approved plan names; they do not read an issue tracker, live monitoring, traces, a build system, a secret manager, or a container image digest. They are only as trustworthy as whoever supplies those files, and SRE cannot tell that evidence came from a different environment than the action.
+- Release has run for real only as a local merge and tag, not against a cloud deployment. An unsupported target is reported, not blocked, because there is no way yet to record a specialist's sign-off.
+
+**What a sign-off proves**
+- Approvals and waivers are recorded decisions, not proof the risk is acceptable. There is no login: the roles are recorded and the identities are not verified, so one person can give every approval. The answer log marks whether a click on the page or a driver script answered, which is a label and not authentication.
+- Skipping a step is available on the web page only. Release and SRE steps cannot be skipped. The SRE page works on one incident at a time, and a closed incident is not reopened.
