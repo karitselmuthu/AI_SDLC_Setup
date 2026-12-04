@@ -7,7 +7,7 @@ every output is a draft, and only a named human reviewer can approve it (or send
 
 | Part | Role | What it produces | Steps | Run it |
 |---|---|---|---|---|
-| **Triage agent** | Product-side triager for a backlog | A register of the issues, a fixed-rule readiness score for each, a proposed order and the approved scope handed to design | 4 | `triage/agent.py` |
+| **Work Intake agent** | Product-side work intake manager | A register of the issues, a fixed-rule readiness score for each, a proposed order and the approved scope handed to design | 4 | `triage/agent.py` |
 | **Architect agent** | Solution architect for a sales opportunity | A versioned, approved solution baseline: requirements, architecture, delivery approach, estimate, proposal | 12 | `architect/agent.py` |
 | **Coding agent** | Developer for one approved ticket | A reviewed code change on a new git branch, tests, pull-request text and a package for the human reviewer | 9 | `coder/agent.py` |
 | **Review agent** | Senior engineering reviewer for that change | Evidence-based findings (each cites a real file and line), a verification pass, a scorecard, and unresolved High findings routed to a person | 9 | `review/agent.py` |
@@ -16,13 +16,15 @@ every output is a draft, and only a named human reviewer can approve it (or send
 | **SRE agent** | Senior site reliability engineer for one running service | Service context, health from evidence snapshots, prioritized SLO and alert risks, incident triage, runbook recommendations, gated remediation, updates, recovery status and an incident review | 9 | `sre/agent.py` |
 | **Web page** | One place to enter a project and follow all seven | Status of every step, the approval buttons, the reviewer decision, skip plan | - | `web/app.py` |
 
+The first stage was called Triage in earlier versions and is now **Work Intake**, because the old name was easy to confuse with incident triage. Only the shown name changed: the folder `triage/`, the step files, the `SDLC_MODEL_TRIAGE` setting and the API key are still `triage`.
+
 All agents run the [Claude Code](https://docs.claude.com/en/docs/claude-code) CLI (`claude -p`) with a role, a tool allow-list and a spend cap.
 Facts (test results, counts, verdicts, status) are computed by plain code from real evidence, never taken from what a model says.
 
 ## Contents
 
 [How the pieces fit](#how-the-pieces-fit) · [Quick start](#quick-start) · [Ideas that apply everywhere](#ideas-that-apply-everywhere) ·
-[Triage agent](#triage-agent-4-steps) · [Architect agent](#architect-agent-12-steps) · [Coding agent](#coding-agent-9-steps) · [Review agent](#review-agent-10-steps) · [QA agent](#qa-agent-10-steps) · [Release agent](#release-agent-9-steps) · [SRE agent](#sre-agent-9-steps) · [Web page](#web-page) ·
+[Work Intake agent](#work-intake-agent-4-steps) · [Architect agent](#architect-agent-12-steps) · [Coding agent](#coding-agent-9-steps) · [Review agent](#review-agent-10-steps) · [QA agent](#qa-agent-10-steps) · [Release agent](#release-agent-9-steps) · [SRE agent](#sre-agent-9-steps) · [Web page](#web-page) ·
 [Repository layout](#repository-layout) · [Testing](#testing) · [Adding a step](#adding-or-changing-a-step) · [Limits](#limits) · [Architecture views](docs/ARCHITECTURE.md) · [Approval gates](docs/GATES.md)
 
 ## How the pieces fit
@@ -30,7 +32,7 @@ Facts (test results, counts, verdicts, status) are computed by plain code from r
 ```
   issues (csv, json, markdown) and SRE follow-ups
             |
-   Triage agent (4 steps)      ->  readiness, proposed order, approved scope (the product owner approves)
+   Work Intake agent (4 steps) ->  readiness, proposed order, approved scope (the product owner approves)
             |
  project description, RFP, notes
             |
@@ -85,7 +87,7 @@ python web/app.py                      # opens http://127.0.0.1:8765/
 Create a project (name and description, optional documents). Press **Run next step** on the Architect, read the draft in the **Needs you** panel, and
 **Approve** or **Send back**. For the Coder, Review and QA, set the repository folder and paste the approved ticket under "Documents and Coder setup".
 
-**New project or existing.** Choose which when you create the project. A new project has no backlog, so Triage is marked optional, and SRE is marked "after the first release". An existing project shows no such notes. Nothing is enforced: the notes only say what is needed. The page lists only the seven stages, each with its progress and next step; click a stage to open its steps and your action items, and click it again to close it. When Triage's scope has been approved, the page gives it to the Architect as an input (to every step that reads the source documents, and to the handoff), so the design covers what the product owner decided. If the scope file is edited after approval it stops being passed; the Architect steps already approved are not marked out of date by a later scope change. Each stage carries a status: **Waiting for you** (an approval is pending; the amber outline), **Running**, **Next: start here** (the first stage with work left), or **Complete: no action needed** (every step approved or skipped). For an existing project on GitHub, "Coder setup" takes the address `https://github.com/owner/name`: **Copy it** runs `git clone` into the project folder with the git login this computer already has (no token is asked for or stored; nothing is pushed), and **Fetch its open issues** reads up to 100 open issues with the `gh` program (read-only) into Triage's import. **Use the README scope** takes the README sections called Scope, Limitations, Known issues, To do or Roadmap, word for word, as items for Triage: use it when the repository has no issues. Nothing is added to them, so they carry no acceptance criteria until a person writes some. Only `https://github.com/...` addresses are accepted. The Coder works on a branch in the copy; opening a pull request is not built.
+**New project or existing.** Choose which when you create the project. A new project has no backlog, so Work Intake is marked optional, and SRE is marked "after the first release". An existing project shows no such notes. Nothing is enforced: the notes only say what is needed. The page lists only the seven stages, each with its progress and next step; click a stage to open its steps and your action items, and click it again to close it. When Work Intake's scope has been approved, the page gives it to the Architect as an input (to every step that reads the source documents, and to the handoff), so the design covers what the product owner decided. If the scope file is edited after approval it stops being passed; the Architect steps already approved are not marked out of date by a later scope change. Each stage carries a status: **Waiting for you** (an approval is pending; the amber outline), **Running**, **Next: start here** (the first stage with work left), or **Complete: no action needed** (every step approved or skipped). For an existing project on GitHub, "Coder setup" takes the address `https://github.com/owner/name`: **Copy it** runs `git clone` into the project folder with the git login this computer already has (no token is asked for or stored; nothing is pushed), and **Fetch its open issues** reads up to 100 open issues with the `gh` program (read-only) into Work Intake's import. **Use the README scope** takes the README sections called Scope, Limitations, Known issues, To do or Roadmap, word for word, as items for Work Intake: use it when the repository has no issues. Nothing is added to them, so they carry no acceptance criteria until a person writes some. Only `https://github.com/...` addresses are accepted. The Coder works on a branch in the copy; opening a pull request is not built.
 
 For a new project, "Coder setup" has two buttons: **Create an empty repository for me** (a git repository inside the project folder with one starting commit; it never replaces a repository you set) and **Draft and approve the first ticket**, which code (no model) builds from the requirements in the approved Architect baseline, with the clicker's name as the approver. It refuses until the Architect handoff is approved.
 
@@ -206,7 +208,7 @@ skills, plugins and MCP tools (about 65,000 input tokens for one word); with the
 Each row also names the `model` that answered and a 12-character `prompt` hash of the agent's role text, so a document can be traced to the model and prompt that
 produced it (the approvals ledger itself does not carry them; match by step and time). A project can have a spend limit, see [Web page](#web-page).
 
-## Triage agent (4 steps)
+## Work Intake agent (4 steps)
 
 The Plan stage of the pipeline picture (`SDLC_AI.png`): it scores how ready each issue is and proposes an order. **The product owner approves scope**; the agent never creates, edits or closes an issue.
 
@@ -592,7 +594,7 @@ same project, cannot start the same step; the lock of a dead process is taken ov
 and `operator` for a script that sends the token in `web/.operator-token` (written at start, git-ignored). It is a label, not authentication: anyone who can read
 that folder can use either token.
 
-**Run everything.** The button at the top of a project starts the stages in order (Triage only if issues were added, then Architect, Coder, QA, Review and Release) and
+**Run everything.** The button at the top of a project starts the stages in order (Work Intake only if issues were added, then Architect, Coder, QA, Review and Release) and
 starts each next step as soon as the one before is approved, so you only answer the approvals. It stops, and says why on the page, at: every approval and form that needs
 a person (the Coder hand-off decision, Review dispositions), anything you must supply first (the repository, the ticket, the release request), a failed or stopped step,
 the spend limit, a step the skip plan suggests leaving out, and **promote**, which it never starts. SRE is not part of it (it needs an incident and evidence). Press it
@@ -601,7 +603,11 @@ again to carry on after you have dealt with what it stopped on; **Stop** ends it
 **Rework.** On the QA and Review tracks, **Send open findings back to Coding** writes `inputs/rework.md` from the QA defects that are not fixed, closed or waived
 and the Critical and High findings nobody has decided: each with its id, source, severity and the hash of the report it came from. The Coder reads it as an input.
 After 3 rounds it refuses and a person must decide (change the scope, waive, or stop). A failed rollback adds an **Escalation** section to the recovery record. SRE
-follow-up actions already reach Triage: the import step turns them into issues tagged `sre:<incident>`.
+follow-up actions already reach Work Intake: the import step turns them into issues tagged `sre:<incident>`.
+
+**Hiding projects.** **Hide project** (under the project name) takes a project off the sidebar and the overview; **Show hidden (n)** on either brings the hidden ones back, each with an **Unhide** button. A hidden project's decisions still show in the inbox and in the waiting count, so hiding never buries something waiting for a person.
+
+**Stages a project does not need.** *Documents and Coder setup* has two checkboxes, Work Intake (no issues to sort) and SRE (no running service to watch). A stage marked this way shows as not required, is left out of the step totals, and Run everything skips it. New projects already leave both out until they are needed. The other stages cannot be left out.
 
 **Spend limit.** *Documents and Coder setup* has an optional project limit in USD. The model-usage line warns over 80%; at 100% no new step starts (an automatic
 run stops with a message) and you raise or clear the limit to go on. A step already running is not cut off, so the last step can overshoot by one call (or one
@@ -618,7 +624,7 @@ architect/        Architect agent: agent.py (STEPS table, checks, approval loop)
 coder/            Coding agent: agent.py (steps and checks), adapters.py (stack checks), stack.py, diffscan.py, handoff.py
 review/           Review agent: agent.py (ten steps, evidence and verdict checks, code-built scorecard), adapters.py (stack areas and unsupported languages)
 qa/               QA agent: agent.py (ten steps, checks, execution, recommendation)
-triage/           Triage agent: agent.py (import, readiness rules, prioritize checks, scope)
+triage/           Work Intake agent: agent.py (import, readiness rules, prioritize checks, scope)
 sre/              SRE agent: agent.py (nine steps, remediation gates, recovery, review facts), evidence.py (snapshots, burn rates, alert rules)
 release/          Release agent (aws.py: AWS Lambda profile): agent.py (nine steps, readiness gates, provenance, gated promotion, health, rollback), adapters.py (release targets and their checks)
 web/              Web page: app.py (standard-library server) and index.html (the single page)
@@ -633,7 +639,7 @@ architect/briefs, coder/briefs, review/briefs, qa/briefs, */baseline, usage.json
 
 Tests, by area: `test_architect.py`, `test_baseline.py`, `test_acceptance.py` (architect); `test_coder.py`, `test_stack.py`, `test_implement.py`,
 `test_tests_step.py`, `test_diffscan.py`, `test_handoff.py`, `test_adapters.py`, `test_coder_acceptance.py`, `test_human_handoff.py` (coding agent);
-`test_review.py`, `test_review_acceptance.py` (Review, 15 acceptance cases); `test_qa.py`, `test_qa_acceptance.py` (QA); `test_release.py`, `test_release_adapters.py`, `test_release_aws.py` (Release); `test_sre.py`, `test_sre_evidence.py` (SRE); `test_triage.py` (Triage); `test_web.py`, `test_skipplan.py`, `test_tokens.py` (page, skip plan, token log).
+`test_review.py`, `test_review_acceptance.py` (Review, 15 acceptance cases); `test_qa.py`, `test_qa_acceptance.py` (QA); `test_release.py`, `test_release_adapters.py`, `test_release_aws.py` (Release); `test_sre.py`, `test_sre_evidence.py` (SRE); `test_triage.py` (Work Intake); `test_web.py`, `test_skipplan.py`, `test_tokens.py` (page, skip plan, token log).
 
 ## Testing
 
@@ -714,7 +720,7 @@ Shown for the Architect; the Coding and QA agents use the same `STEPS` table pat
 **What it cannot see**
 - The injection pre-scan reads text files and matches phrases. A PDF or image with hidden instructions, or a cleverly worded attack, can pass it; only the rules and the read-only tools protect against that. Word files should be converted first, and a real architecture diagram image has not been tried.
 - QA runs only the checks the stack adapters can run here. Performance, accessibility and security tools are listed as gaps for a person, never reported as passed.
-- Triage, SRE and Release read files and run the commands the approved plan names; they do not read an issue tracker, live monitoring, traces, a build system, a secret manager, or a container image digest. They are only as trustworthy as whoever supplies those files, and SRE cannot tell that evidence came from a different environment than the action.
+- Work Intake, SRE and Release read files and run the commands the approved plan names; they do not read an issue tracker, live monitoring, traces, a build system, a secret manager, or a container image digest. They are only as trustworthy as whoever supplies those files, and SRE cannot tell that evidence came from a different environment than the action.
 - Release has run for real only as a local merge and tag, not against a cloud deployment. An unsupported target is reported, not blocked, because there is no way yet to record a specialist's sign-off.
 
 **What a sign-off proves**

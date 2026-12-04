@@ -219,6 +219,7 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
   <div class="side-label">Projects</div>
   <input id="projSearch" type="search" placeholder="Search projects" aria-label="Search projects" hidden>
   <ul class="plist" id="plist"></ul>
+  <button class="ghost sm" id="hiddenBtn" hidden></button>
   <div class="side-foot">Local page: it listens only on this computer. Anyone using this browser can approve.</div>
 </aside>
 
@@ -250,11 +251,11 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
 <!-- ===== Project ===== -->
 <section id="projectView" hidden>
   <div class="page-head">
-    <div class="grow"><h1 id="pname"></h1><p id="pdesc" class="desc" title="Click to show more"></p></div>
+    <div class="grow"><h1 id="pname"></h1><p id="pdesc" class="desc" title="Click to show more"></p><button class="ghost sm" id="hideBtn" style="margin-top:8px" title="Takes this project off the lists. Use Show hidden on the overview to bring it back. Decisions waiting for you still show in the inbox.">Hide project</button></div>
     <div class="overall" id="povr"></div>
   </div>
   <div class="card stepper" id="stepper" aria-label="Pipeline overview"></div>
-  <div class="card" id="everyCard"><button class="primary" id="everyBtn" title="Starts each stage in order (Triage if issues were added, Architect, Coder, QA, Review, Release) as the one before is approved. It pauses for every approval and for anything a person must supply, and it never starts a promotion.">▶ Run everything</button><span class="muted grow" id="everyNote">Runs each stage in order, pauses for every approval, and stops before any promotion.</span></div>
+  <div class="card" id="everyCard"><button class="primary" id="everyBtn" title="Starts each stage in order (Work Intake if issues were added, Architect, Coder, QA, Review, Release) as the one before is approved. It pauses for every approval and for anything a person must supply, and it never starts a promotion.">▶ Run everything</button><span class="muted grow" id="everyNote">Runs each stage in order, pauses for every approval, and stops before any promotion.</span></div>
   <div id="note"></div>
   <div id="needs" aria-live="polite"></div>
   <div id="banner" aria-live="polite"></div>
@@ -265,7 +266,7 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
     <div class="setup-grid">
       <div class="panel"><h2>Documents</h2><div id="docs" class="muted"></div>
         <label for="aFile">Add files</label><input id="aFile" type="file" multiple>
-        <label for="aKind">Add them as</label><select id="aKind"><option value="source">Source documents</option><option value="meeting">Client meeting notes</option><option value="release">Release request</option><option value="aws">AWS Lambda release profile (.json)</option><option value="waiver">Dispositions and waivers (.json)</option><option value="issues">Issues to triage (csv, json, md)</option><option value="sre">SRE service document</option><option value="evidence">SRE evidence (metrics .csv, events .jsonl, logs)</option><option value="incident">SRE incident note</option><option value="recovery">SRE recovery evidence</option><option value="policy">SRE policy (.json)</option><option value="allowlist">SRE allowlist (.json)</option></select>
+        <label for="aKind">Add them as</label><select id="aKind"><option value="source">Source documents</option><option value="meeting">Client meeting notes</option><option value="release">Release request</option><option value="aws">AWS Lambda release profile (.json)</option><option value="waiver">Dispositions and waivers (.json)</option><option value="issues">Issues for work intake (csv, json, md)</option><option value="sre">SRE service document</option><option value="evidence">SRE evidence (metrics .csv, events .jsonl, logs)</option><option value="incident">SRE incident note</option><option value="recovery">SRE recovery evidence</option><option value="policy">SRE policy (.json)</option><option value="allowlist">SRE allowlist (.json)</option></select>
         <label for="aText">Or paste text (saved as a .md file)</label><input id="aName" placeholder="file name, e.g. meeting-1.md" style="margin-bottom:6px"><textarea id="aText" style="min-height:70px"></textarea>
         <div class="form-foot"><button id="addDoc">Add</button><span class="err" id="aErr"></span></div>
       </div>
@@ -273,11 +274,14 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
         <label for="sRepo">Repository folder (a git repository)</label><input id="sRepo" placeholder="/path/to/repo">
         <div class="row" style="margin-top:6px"><button class="ghost sm" id="mkRepo">Create an empty repository for me</button></div>
         <label for="gUrl">Or copy a repository from GitHub (existing project)</label><input id="gUrl" placeholder="https://github.com/owner/name">
-        <div class="row" style="margin-top:6px"><button class="ghost sm" id="mkClone">Copy it</button><button class="ghost sm" id="mkReadme" title="Takes the README sections called Scope, Limitations, Known issues, To do or Roadmap, word for word, as items for Triage">Use the README scope</button><button class="ghost sm" id="mkIssues" title="Reads the open issues with the gh program and adds them as Issues to triage">Fetch its open issues</button></div>
+        <div class="row" style="margin-top:6px"><button class="ghost sm" id="mkClone">Copy it</button><button class="ghost sm" id="mkReadme" title="Takes the README sections called Scope, Limitations, Known issues, To do or Roadmap, word for word, as items for the Work Intake agent">Use the README scope</button><button class="ghost sm" id="mkIssues" title="Reads the open issues with the gh program and adds them as Issues to triage">Fetch its open issues</button></div>
         <label for="tBy">First ticket from the Architect baseline</label><div class="row"><input id="tBy" placeholder="your name" style="max-width:170px"><button class="ghost sm" id="mkTicket">Draft and approve the first ticket</button></div>
         <label for="sTicket">Approved ticket (status, description, acceptance criteria)</label><textarea id="sTicket"></textarea>
         <label for="sChecks">Local check commands (optional, one per line; otherwise chosen from the detected stack)</label><textarea id="sChecks" style="min-height:50px" placeholder="pytest -q"></textarea>
         <label for="sActions">SRE actions to authorize (optional, one per line; leave empty to stay read-only)</label><textarea id="sActions" style="min-height:40px" placeholder="Restart worker pool"></textarea>
+        <div class="side-label" style="margin:12px 0 4px">Stages this project does not need</div>
+        <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="sNoBacklog"> Work Intake (no issues to sort)</label>
+        <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="sNoSre"> SRE (no running service to watch)</label>
         <label for="sBudget">Project spend limit in USD (optional; warns at 80%, no new step starts at 100%)</label><input id="sBudget" placeholder="e.g. 25">
         <div class="form-foot"><button class="primary" id="saveSet">Save</button><span class="err" id="sErr"></span></div>
       </div>
@@ -310,25 +314,29 @@ const pct=(a,b)=>b?Math.round(100*a/b):0;
 const ago=t=>{const m=Math.max(0,(Date.now()-new Date(t))/6e4);return m<1?"just now":m<60?Math.round(m)+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" days ago"};
 const dotOf=p=>p.completed?"done":p.waiting?"needs":p.stages.some(x=>x.state==="running")?"running":"";
 const STX={done:"approved",needs:"waiting for a person",running:"running",todo:"not started",notreq:"not required"};
-let ITEMS=[];
-async function listProjects(){const items=await api("GET","/api/projects");ITEMS=items;const ul=$("plist"),q=$("projSearch");q.hidden=items.length<=8;const f=(q.value||"").toLowerCase();
- const shown=[...items.filter(p=>!p.completed),...items.filter(p=>p.completed)].filter(p=>!f||p.name.toLowerCase().includes(f));
- ul.replaceChildren(...(shown.length?shown.map(p=>h("li",{class:p.completed?"fin":""},h("button",{class:p.id===cur?"on":"",title:p.name,onclick:()=>select(p.id)},h("span",{class:"pn"},h("i",{class:"sdot "+dotOf(p)}),p.name),
+let ITEMS=[],SHOWHID=false;
+async function setHidden(id,v){try{await api("POST",`/api/projects/${id}/settings`,{hidden:v});toast(v?"Project hidden. Use Show hidden to bring it back.":"Project shown again.","ok");if(v&&cur===id)await showHome();else await listProjects()}catch(e){toast(e.message,"error")}}
+$("hideBtn").onclick=()=>setHidden(cur,!(view&&view.project.hidden));
+$("hiddenBtn").onclick=()=>{SHOWHID=!SHOWHID;listProjects()};
+async function listProjects(){const items=await api("GET","/api/projects");ITEMS=items;const ul=$("plist"),q=$("projSearch");q.hidden=items.filter(p=>!p.hidden).length<=8;const f=(q.value||"").toLowerCase();
+ const nh=items.filter(p=>p.hidden).length,vis=items.filter(p=>SHOWHID||!p.hidden),hb=$("hiddenBtn");hb.hidden=!nh;hb.textContent=SHOWHID?"Hide the hidden projects":`Show hidden (${nh})`;
+ const shown=[...vis.filter(p=>!p.completed),...vis.filter(p=>p.completed)].filter(p=>!f||p.name.toLowerCase().includes(f));
+ ul.replaceChildren(...(shown.length?shown.map(p=>h("li",{class:p.completed||p.hidden?"fin":""},h("button",{class:p.id===cur?"on":"",title:p.name,onclick:()=>select(p.id)},h("span",{class:"pn"},h("i",{class:"sdot "+dotOf(p)}),p.name),
   p.total?h("span",{class:"pm"},h("span",{class:"mini"},h("i",{style:`width:${pct(p.done,p.total)}%`})),`${p.done}/${p.total}`):"")))
   :[h("li",{class:"muted",style:"padding:6px 10px"},items.length?"No match.":"No projects yet.")]));
  if(!cur){const n=items.reduce((a,p)=>a+p.waiting,0);document.title=(n?`(${n}) `:"")+"AI SDLC Tracker"}
  if(!$("home").hidden)drawHome(items)}
 $("projSearch").oninput=()=>listProjects();
 function projRow(p){const open=()=>select(p.id);
- return h("div",{class:"list-row proj"+(p.completed?" completed":""),tabindex:"0",role:"link",onclick:open,onkeydown:ev=>{if(ev.key==="Enter")open()}},
-  h("div",{},h("b",{},p.name),p.completed?h("span",{class:"chip-done"},p.released?"Released":"Completed"):"",h("span",{class:"kind"},p.kind==="new"?"new":"existing"),h("div",{class:"muted",title:p.updated.replace("T"," ").replace("+00:00"," UTC")},"updated "+ago(p.updated))),
+ return h("div",{class:"list-row proj"+(p.completed||p.hidden?" completed":""),tabindex:"0",role:"link",onclick:open,onkeydown:ev=>{if(ev.key==="Enter")open()}},
+  h("div",{},h("b",{},p.name),p.completed?h("span",{class:"chip-done"},p.released?"Released":"Completed"):"",h("span",{class:"kind"},p.kind==="new"?"new":"existing"),p.hidden?h("button",{class:"ghost sm",style:"margin-left:8px",onclick:ev=>{ev.stopPropagation();setHidden(p.id,false)}},"Unhide"):"",h("div",{class:"muted",title:p.updated.replace("T"," ").replace("+00:00"," UTC")},"updated "+ago(p.updated))),
   h("div",{},h("div",{class:"muted",style:"color:var(--ink)"},p.current||"—"),h("div",{class:"segs"},p.stages.map(x=>h("i",{class:x.state,title:`${x.name}: ${STX[x.state]}`})))),
   h("div",{class:"num"},"$"+p.usd.toFixed(2),p.budget?h("div",{class:"muted",style:"font-size:11px"},"of $"+p.budget):""),
   h("div",{class:"num",title:p.skipped_stages.length?`${p.skipped_stages.join(" and ")} ${p.skipped_stages.length>1?"are":"is"} not required for a ${p.kind} project yet, so it has fewer steps.`:""},`${p.done} of ${p.total} steps`),
   h("button",{class:"sm",onclick:ev=>{ev.stopPropagation();open()}},"Open"))}
-function drawHome(items){const act=items.filter(p=>!p.completed),fin=items.filter(p=>p.completed),wait=items.reduce((a,p)=>a+p.waiting,0),usd=items.reduce((a,p)=>a+p.usd,0);
+function drawHome(all){const nh=all.filter(p=>p.hidden).length,items=all.filter(p=>SHOWHID||!p.hidden),act=items.filter(p=>!p.completed),fin=items.filter(p=>p.completed),wait=all.reduce((a,p)=>a+p.waiting,0),usd=items.reduce((a,p)=>a+p.usd,0);
  $("tiles").replaceChildren(...[["Active projects",act.length],["Decisions waiting",wait,wait?" hot":""],["Total spend","$"+usd.toFixed(2)],["Releases shipped",items.filter(p=>p.released).length]].map(([k,v,c])=>h("div",{class:"tile"+(c||"")},h("b",{},v),h("span",{},k))));
- $("homeList").replaceChildren(...(items.length?[...act.map(projRow),...(fin.length?[h("div",{class:"side-label"},"Completed"),...fin.map(projRow)]:[])]:[h("div",{class:"empty"},"No projects yet. Use + New project.")]))}
+ $("homeList").replaceChildren(...(items.length?[...act.map(projRow),...(fin.length?[h("div",{class:"side-label"},"Completed"),...fin.map(projRow)]:[]),...(nh?[h("button",{class:"ghost sm",style:"margin-top:10px",onclick:()=>{SHOWHID=!SHOWHID;listProjects()}},SHOWHID?"Hide the hidden projects":`Show hidden (${nh})`)]:[])]:[h("div",{class:"empty"},"No projects yet. Use + New project.")]))}
 function showNew(){cur=null;view=null;history.replaceState(null,"","#new");$("home").hidden=true;$("newForm").hidden=false;$("projectView").hidden=true;$("hdrStatus").textContent="";listProjects()}
 async function showHome(){cur=null;view=null;history.replaceState(null,"","#");$("home").hidden=false;$("newForm").hidden=true;$("projectView").hidden=true;$("hdrStatus").textContent="";await listProjects();await drawInbox()}
 async function drawInbox(){const inbox=await api("GET","/api/inbox");
@@ -348,17 +356,17 @@ $("addDoc").onclick=async()=>{$("aErr").textContent="";try{let n=0;for(const f o
  if(!n)throw new Error("Choose a file or paste some text first.");$("aFile").value="";$("aText").value="";$("aName").value="";await refresh();setupFor=null;fillSetup();toast(`Added ${n} document${n>1?"s":""}.`,"ok")}catch(e){$("aErr").textContent=e.message}};
 const setup=(b)=>async()=>{$("sErr").textContent="";try{await api("POST",`/api/projects/${cur}/settings`,b());$("sErr").textContent="";toast("Done.","ok");setupFor=null;await refresh();fillSetup()}catch(e){$("sErr").textContent=e.message}};
 $("mkClone").onclick=setup(()=>({clone_url:$("gUrl").value}));$("mkReadme").onclick=setup(()=>({readme_scope:true}));$("mkIssues").onclick=setup(()=>({github_issues:true}));$("mkRepo").onclick=setup(()=>({create_repo:true}));$("mkTicket").onclick=setup(()=>({draft_ticket:true,approved_by:$("tBy").value}));
-$("saveSet").onclick=async()=>{$("sErr").textContent="";try{await api("POST",`/api/projects/${cur}/settings`,{repo:$("sRepo").value,ticket_text:$("sTicket").value,checks:$("sChecks").value.split("\n"),actions:$("sActions").value.split("\n"),budget_usd:$("sBudget").value});toast("Settings saved.","ok");await refresh()}catch(e){$("sErr").textContent=e.message}};
-function fillSetup(){if(!view||setupFor===cur)return;setupFor=cur;const p=view.project;$("sRepo").value=p.repo||"";$("sChecks").value=(p.checks||[]).join("\n");$("sBudget").value=p.budget_usd||"";$("sActions").value=(p.actions||[]).join("\n");$("sTicket").placeholder=p.ticket?"A ticket is saved. Paste new text to replace it.":"Paste the approved ticket here.";
- $("docs").replaceChildren(...(p.docs.length?p.docs.map(d=>h("div",{},d.name+" ",h("span",{class:"pill"},({aws:"AWS profile",waiver:"dispositions and waivers",issues:"issues to triage",meeting:"meeting notes",release:"release request",sre:"SRE service document",evidence:"SRE evidence",incident:"SRE incident note",recovery:"SRE recovery evidence",policy:"SRE policy",allowlist:"SRE allowlist"})[d.kind]||"source"))):["No documents yet."]))}
+$("saveSet").onclick=async()=>{$("sErr").textContent="";try{await api("POST",`/api/projects/${cur}/settings`,{repo:$("sRepo").value,ticket_text:$("sTicket").value,checks:$("sChecks").value.split("\n"),actions:$("sActions").value.split("\n"),budget_usd:$("sBudget").value,not_needed:[...($("sNoBacklog").checked?["triage"]:[]),...($("sNoSre").checked?["sre"]:[])]});toast("Settings saved.","ok");await refresh()}catch(e){$("sErr").textContent=e.message}};
+function fillSetup(){if(!view||setupFor===cur)return;setupFor=cur;const p=view.project;$("sRepo").value=p.repo||"";$("sChecks").value=(p.checks||[]).join("\n");$("sBudget").value=p.budget_usd||"";$("sNoBacklog").checked=(p.not_needed||[]).includes("triage");$("sNoSre").checked=(p.not_needed||[]).includes("sre");$("sActions").value=(p.actions||[]).join("\n");$("sTicket").placeholder=p.ticket?"A ticket is saved. Paste new text to replace it.":"Paste the approved ticket here.";
+ $("docs").replaceChildren(...(p.docs.length?p.docs.map(d=>h("div",{},d.name+" ",h("span",{class:"pill"},({aws:"AWS profile",waiver:"dispositions and waivers",issues:"issues for work intake",meeting:"meeting notes",release:"release request",sre:"SRE service document",evidence:"SRE evidence",incident:"SRE incident note",recovery:"SRE recovery evidence",policy:"SRE policy",allowlist:"SRE allowlist"})[d.kind]||"source"))):["No documents yet."]))}
 async function refresh(){if(!cur)return;try{view=await api("GET","/api/projects/"+cur)}catch(e){return}render()}
-function render(){const p=view.project;const pending=!!(view.run&&view.run.pending);document.title=(pending?"● Needs you · ":"")+"AI SDLC Tracker";$("pname").textContent=p.name;$("pdesc").textContent=p.description;fillSetup();
+function render(){const p=view.project;const pending=!!(view.run&&view.run.pending);document.title=(pending?"● Needs you · ":"")+"AI SDLC Tracker";$("pname").textContent=p.name;$("hideBtn").textContent=p.hidden?"Show this project again":"Hide project";$("pdesc").textContent=p.description;fillSetup();
  $("hdrStatus").textContent=pending?"● Needs you: "+view.run.pending.role:"";
  $("note").replaceChildren(...(p.note?[h("div",{class:"card",style:"border-color:var(--warnLine);border-left:5px solid var(--warnLine)"},h("b",{},"Please read: "),p.note)]:[]));
  const busy=view.run&&["running","awaiting"].includes(view.run.state);
  drawOverall();drawStepper();drawPipeline(busy);drawUsage();drawEvery(busy);needs();banner();handoffCard();
  $("log").textContent=view.run&&view.run.log.length?view.run.log.join("\n"):"Nothing has run yet.";$("log").scrollTop=1e9}
-const TITLES={triage:"Triage",architect:"Architect",coder:"Coder",review:"Review",qa:"QA",release:"Release",sre:"SRE"};
+const TITLES={triage:"Work Intake",architect:"Architect",coder:"Coder",review:"Review",qa:"QA",release:"Release",sre:"SRE"};
 const fmt=n=>n>=1e6?(n/1e6).toFixed(2)+"M":n>=1e3?(n/1e3).toFixed(1)+"k":String(n);
 function drawOverall(){let a=0,t=0;const ST=stageStates();for(const s of view.pipeline){const x=view.tracks[s.agent];if(!x||ST[s.agent]==="notreq")continue;a+=x.approved+x.skipped;t+=x.total}
  const u=view.usage&&view.usage.total;

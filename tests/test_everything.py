@@ -91,3 +91,18 @@ def test_a_model_can_be_chosen_for_an_agent_whose_name_has_a_hyphen(monkeypatch)
     core.sessions.pop("coder-edit", None)
     core.ask("coder-edit", "hi")
     assert seen["cmd"][seen["cmd"].index("--model") + 1] == "haiku"
+
+
+def test_a_pause_inside_a_stage_is_reported_on_the_page_and_not_only_in_the_log(monkeypatch):
+    m, started = _m(monkeypatch, {"architect": [("discover", "approved", True), ("assess", "todo", True)]})
+    monkeypatch.setattr(app, "next_step", lambda pid, agent: "assess")
+    monkeypatch.setattr(app, "steps_status", lambda pid, agent: [dict(name="assess", status="todo", ready=True, suggest="Only 86 words, so it could only say Not stated.")])
+    m.everything["p"] = ""
+    run = type("R", (), dict(pid="p", agent="architect", step="discover", state="done", auto=True, recheck=None, lock=None, log=[]))()
+    m.runs["p"] = [run]
+    m.finished(run)
+    assert started == [] and "Paused before architect step assess" in m.everything["p"]
+    monkeypatch.setattr(app, "steps_status", lambda pid, agent: [dict(name="assess", status="todo", ready=True, suggest="")])
+    monkeypatch.setattr(m, "start", lambda *a, **k: (_ for _ in ()).throw(ValueError("Set the repository first.")))
+    m.finished(run)
+    assert m.everything["p"] == "Stopped before architect step assess: Set the repository first."

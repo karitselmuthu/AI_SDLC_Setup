@@ -288,6 +288,13 @@ def apply_settings(pid, data, p):
         if text:
             (pdir(pid) / "inputs/ticket.md").write_text(text + "\n")
         p["ticket"] = bool(text) or p["ticket"]
+    if "hidden" in data:
+        p["hidden"] = bool(data["hidden"])
+    if "not_needed" in data:
+        bad = [x for x in data["not_needed"] if x not in OPTIONAL_STAGES]
+        if bad:
+            raise ValueError(f"Only {' and '.join(OPTIONAL_STAGES)} can be marked as not needed.")
+        p["not_needed"] = [x for x in OPTIONAL_STAGES if x in data["not_needed"]]
     if "budget_usd" in data:
         raw = str(data["budget_usd"] or "").strip().lstrip("$")
         try:
@@ -322,7 +329,7 @@ def classify(problems):
 
 
 # The pipeline as drawn in SDLC_AI.png: agent, SDLC stage, what the agent does and the human checkpoint. QA comes before Review; Release needs both.
-PIPELINE = [("triage", "Triage Agent", "Plan", "Scores issue readiness", "Product owner approves scope"),
+PIPELINE = [("triage", "Work Intake Agent", "Plan", "Scores issue readiness", "Product owner approves scope"),
             ("architect", "Architect Agent", "Design", "Drafts the spec", "Tech lead signs off on design"),
             ("coder", "Coding Agent", "Build", "Writes code, opens the PR", "Auto retry: loops until all checks pass (bounded here, then a person decides)"),
             ("qa", "QA Agent", "Test", "Writes and runs tests", "Auto retry: failing checks are rerun to expose flaky ones"),
@@ -336,7 +343,18 @@ NOTES = {"new": {"triage": "Not required for a new project: there is no backlog 
          "existing": {}}
 
 
-def pipeline(kind="new"):
+OPTIONAL_STAGES = ("triage", "sre")  # a person may mark these as not needed for a project; the others always apply
+
+
+def skipped(p):
+    """The stages a project does not need, with why: those its kind leaves out, plus the ones a person marked as not needed."""
+    out = dict(NOTES.get(p.get("kind", "existing"), {}))
+    for a in p.get("not_needed", []):
+        out.setdefault(a, "Left out: this project was marked as not needing it.")
+    return out
+
+
+def pipeline(p):
     def roles(agent):
         mod = MODS.get(agent)
         names = []
@@ -346,7 +364,7 @@ def pipeline(kind="new"):
                 if n not in names:
                     names.append(n)
         return names
-    return [dict(agent=a, name=n, stage=st, does=d, checkpoint=c, built=a in MODS, signers=roles(a), note=NOTES[kind].get(a, ""), required=a not in NOTES[kind]) for a, n, st, d, c in PIPELINE]
+    return [dict(agent=a, name=n, stage=st, does=d, checkpoint=c, built=a in MODS, signers=roles(a), note=skipped(p).get(a, ""), required=a not in skipped(p)) for a, n, st, d, c in PIPELINE]
 
 
 def briefs_of(pid, agent, step=None):
@@ -579,7 +597,7 @@ def inbox():
     out = []
     for f in sorted(PROJECTS.glob("*/project.json"), key=lambda x: x.stat().st_mtime, reverse=True):
         p = json.loads(f.read_text())
-        skip = NOTES.get(p.get("kind", "existing"), {})
+        skip = skipped(p)
         mine = []
         for agent, *_ in PIPELINE:
             if agent in MODS and agent not in skip:
@@ -602,7 +620,7 @@ def project_rows():
     for f in sorted(PROJECTS.glob("*/project.json"), key=lambda x: x.stat().st_mtime, reverse=True):
         p = json.loads(f.read_text())
         pid, kind = p["id"], p.get("kind", "existing")
-        skip = NOTES.get(kind, {})
+        skip = skipped(p)
         runs = MANAGER.of(pid)
         stages, done, total, current, waiting, nstop = [], 0, 0, "", 0, 0
         for agent, name, *_ in PIPELINE:
@@ -638,7 +656,7 @@ def project_rows():
         released = bool(rel and rel["state"] == "done")
         completed = bool(total and done == total)
         b = budget_state(pid, p)
-        rows.append(dict(id=pid, name=p["name"], created=p["created"], kind=kind, done=done, total=total, stages=stages, current=current or ("All stages approved" if completed else ""),
+        rows.append(dict(id=pid, name=p["name"], created=p["created"], kind=kind, hidden=bool(p.get("hidden")), not_needed=p.get("not_needed", []), done=done, total=total, stages=stages, current=current or ("All stages approved" if completed else ""),
                          waiting=waiting, usd=usage(pid)["total"]["usd"], budget=(b or {}).get("limit"), released=released, completed=completed,
                          skipped_stages=[g[1].replace(" Agent", "") for g in PIPELINE if g[0] in skip],
                          updated=datetime.fromtimestamp(f.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")))
@@ -1022,7 +1040,7 @@ class Manager:
         """Run everything: start the next stage that is not finished. Returns "" if a step was started, else why it stopped. Never starts a promotion."""
         p = load(pid)
         for agent in self.ORDER:
-            if agent in NOTES.get(p.get("kind", "existing"), {}):
+            if agent in skipped(p):
                 continue
             st = steps_status(pid, agent)
             if all(s["status"] in ("approved", "skipped") for s in st):
@@ -1076,12 +1094,16 @@ class Manager:
         if not isinstance(run.recheck, list) and (why := next(x["suggest"] for x in steps_status(run.pid, run.agent) if x["name"] == step)):
             with LOCK:
                 run.log.append(f"[auto] paused before {step}: it may not be needed ({why}) Skip it or run it from the page.")
+            if run.pid in self.everything:
+                self.everything[run.pid] = f"Paused before {run.agent} step {step}: it may not be needed ({why}) Skip it or run it from the page."
             return
         try:
             self.start(run.pid, run.agent, step, auto=True, recheck=run.recheck[1:] if isinstance(run.recheck, list) else None)
         except ValueError as e:
             with LOCK:
                 run.log.append(f"[auto] stopped: {e}")
+            if run.pid in self.everything:
+                self.everything[run.pid] = f"Stopped before {run.agent} step {step}: {e}"
 
 
 MANAGER = Manager()
@@ -1110,7 +1132,7 @@ def project_view(pid):
         dec = [json.loads(x) for x in (cb / "handoff-decisions.log").read_text().splitlines()] if (cb / "handoff-decisions.log").exists() else []
         hand = dict(ready=iss is not None, counts=handoff.counts_line(iss) if iss else "", needs_reason=handoff.needs_reason(iss) if iss else [],
                     decisions=dec[-3:])
-    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), pipeline=pipeline(p.get("kind", "existing")), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
+    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), pipeline=pipeline(p), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
 
 
 def incident_action(pid, data):

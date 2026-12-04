@@ -17,7 +17,7 @@ One overview and three detail views. Every arrow is a handoff of a named artifac
 
 ```mermaid
 flowchart LR
-    T["Triage<br/>Product owner approves scope"] -->|"approved-scope.md"| A["Architect<br/>Solution architect approves design"]
+    T["Work Intake<br/>Product owner approves scope"] -->|"approved-scope.md"| A["Architect<br/>Solution architect approves design"]
     A -->|"solution-baseline.md (immutable vN)"| C["Coder<br/>Reviewer decides the hand-off"]
     C -->|"change + hand-off package"| Q["QA<br/>QA lead and developer approve"]
     C -->|"change + hand-off package"| R["Review<br/>Tech lead decides findings"]
@@ -31,11 +31,11 @@ flowchart LR
 
 QA and Review do not read each other's output. Review looks at the change against the design and code-level risk; QA runs and judges behaviour against the acceptance criteria. Release needs both.
 
-## Engineering view: Triage, Architect, Coder
+## Engineering view: Work Intake, Architect, Coder
 
 ```mermaid
 flowchart TB
-    I["Issues, README, SRE follow-ups"] --> T1["Triage: import, readiness, prioritize"]
+    I["Issues, README, SRE follow-ups"] --> T1["Work Intake: import, readiness, prioritize"]
     T1 -->|"triage-plan.md"| T2{{"Product owner approves scope"}}
     T2 -->|"approved-scope.md"| A1["Architect: 12 steps"]
     A1 -->|"design, fit, delivery, proposal"| A2{{"Named reviewers sign each step"}}
@@ -84,7 +84,7 @@ flowchart TB
     S1 --> S2{{"On-call approves"}}
     S2 -->|"policy + allowlist + person's yes"| RM["Remediate (allowlisted action)"]
     S1 --> RV["Incident review: follow-up actions"]
-    RV -->|"sre:incident"| TR["Triage register"]
+    RV -->|"sre:incident"| TR["Work Intake register"]
 ```
 
 Provenance locks the artifact hash and promotion re-checks it, so Release deploys the artifact that was verified. A Critical or High review finding blocks production unless a waiver is on record.
@@ -113,7 +113,7 @@ To add a stack, add an adapter in `coder/adapters.py` (and `review/adapters.py`,
 | SRE cannot change production without policy, allowlist and approval | `test_remediation_is_refused_and_nothing_runs_unless_every_condition_holds`, `test_an_action_not_on_the_allowlist_never_runs_even_if_it_was_recommended` |
 | Unsupported adapters and missing evidence are unverified | `test_targets_with_no_adapter_are_disclosed_as_unsupported_and_never_assumed`, `test_missing_evidence_is_told_apart_from_failed_evidence_and_blocks_production` |
 | Approvals, answers, runs, commands and decisions are auditable | `test_rows_are_chained_and_tampering_is_detected`, `test_a_release_command_is_recorded_and_is_not_run_when_it_cannot_be_recorded`, `test_the_audit_log_records_runs_and_answers_with_who_and_stays_verifiable` |
-| SRE follow-ups trace back to Triage | `test_sre_follow_ups_become_issues_that_say_they_need_detail` (issues tagged `sre:<incident>`, made by `sre_followups` in `triage/agent.py`) |
+| SRE follow-ups trace back to Work Intake | `test_sre_follow_ups_become_issues_that_say_they_need_detail` (issues tagged `sre:<incident>`, made by `sre_followups` in `triage/agent.py`) |
 
 ## What this does not do
 

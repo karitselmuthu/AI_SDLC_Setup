@@ -37,7 +37,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <h2>2. The seven agents</h2>
 <table>
 <tr><th style="width:15%">Agent</th><th style="width:7%">Steps</th><th>Plays the role of</th><th>Produces</th></tr>
-<tr><td><b>Triage</b></td><td>4</td><td>Product-side triager for a backlog</td><td>Issue register, fixed-rule readiness score, proposed order, approved scope for design</td></tr>
+<tr><td><b>Work Intake</b></td><td>4</td><td>Product-side work intake manager</td><td>Issue register, fixed-rule readiness score, proposed order, approved scope for design</td></tr>
 <tr><td><b>Architect</b></td><td>12</td><td>Solution architect for a sales opportunity</td><td>Versioned, approved solution baseline: requirements, architecture, delivery approach, estimate, proposal</td></tr>
 <tr><td><b>Coder</b></td><td>9</td><td>Developer for one approved ticket</td><td>Reviewed change on a new git branch, tests, pull-request text, handoff package</td></tr>
 <tr><td><b>Review</b></td><td>10</td><td>Senior engineering reviewer</td><td>Findings that each cite a real file and line, a verification pass, a scorecard, High findings routed to a person</td></tr>
@@ -49,7 +49,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 
 <h2>3. How the pieces fit</h2>
 <div class="flow">
-<div class="box"><b>Triage</b> <span>&rarr; readiness, proposed order, approved scope (the product owner approves)</span></div><div class="arrow">&darr;</div>
+<div class="box"><b>Work Intake</b> <span>&rarr; readiness, proposed order, approved scope (the product owner approves)</span></div><div class="arrow">&darr;</div>
 <div class="box"><b>Architect</b> <span>&rarr; approved, immutable, versioned solution baseline (the solution architect approves each step)</span></div><div class="arrow">&darr;</div>
 <div class="box"><b>Coder</b> <span>&rarr; change on a new branch, tests, pull-request text, handoff package</span></div><div class="gate">the reviewer decides on the merge; the agent never merges or pushes</div><div class="arrow">&darr; (the same change goes to both)</div>
 <div class="cols">
@@ -57,7 +57,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <div><div class="box"><b>Review</b> <span>&rarr; findings with evidence, scorecard, dispositions</span></div><div class="gate">the tech lead decides every Critical and High finding; undecided ones are sent back</div></div>
 </div><div class="arrow">&darr; (Release needs both)</div>
 <div class="box"><b>Release</b> <span>&rarr; readiness, plan, provenance, promotion, health, rollback</span></div><div class="gate">the Release Manager authorizes the promotion; the agent never promotes on its own</div><div class="arrow">&darr;</div>
-<div class="box"><b>SRE</b> <span>&rarr; health, risks, triage, gated action, recovery, incident review; follow-ups return to Triage as issues tagged <code>sre:&lt;incident&gt;</code></span></div><div class="gate">the on-call engineer owns the incident; the agent is read-only by default</div>
+<div class="box"><b>SRE</b> <span>&rarr; health, risks, triage, gated action, recovery, incident review; follow-ups return to Work Intake as issues tagged <code>sre:&lt;incident&gt;</code></span></div><div class="gate">the on-call engineer owns the incident; the agent is read-only by default</div>
 </div>
 <p>QA and Review do not read each other's output: Review judges the change against the design and code-level risk, QA runs it against the acceptance criteria. Each step reads only the approved output of the steps before it and cannot run until they are approved. A step goes <i>stale</i>, and must be approved again, when an earlier step is re-approved, its file is edited after approval, or the scope, design or code it was approved against changes (a hash is recorded at the click). Rework is bounded: QA defects and Review findings go back to the Coder with their evidence, at most 3 rounds, and then a person decides.</p>
 
@@ -72,7 +72,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 
 <h3>Steps per agent</h3>
 <table>
-<tr><td style="width:14%"><b>Triage</b></td><td>import, readiness, prioritize, scope</td></tr>
+<tr><td style="width:14%"><b>Work Intake</b></td><td>import, readiness, prioritize, scope</td></tr>
 <tr><td><b>Architect</b></td><td>qualify, discover, assess, options, design, fit, delivery, economics, proposal, discuss, record, handoff</td></tr>
 <tr><td><b>Coder</b></td><td>understand, inspect, detect, plan, implement, tests, review, pr, handoff</td></tr>
 <tr><td><b>Review</b></td><td>context, correctness, interfaces, security, reliability, accessibility, cost, verify, report, disposition</td></tr>
@@ -107,16 +107,17 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 
 <h2>7. The web page</h2>
 <ul>
-<li><b>Overview (home):</b> four tiles (active projects, decisions waiting, total spend, releases shipped); the inbox of decisions waiting, shown as one line when empty; then one row per project with seven stage segments (done, waiting for you, running, not started, not required), the current step and who it waits on, spend (against the budget if one is set), and steps done (the total leaves out stages that do not apply, such as Triage when no issues were added, and is the same on the overview, the sidebar and the project page). Decisions waiting counts each step once, even when a run is also waiting at its prompt. Finished projects get a Released or Completed chip and sit in their own group. The whole row opens the project; times are relative with the UTC time on hover. The tab title shows how many decisions are waiting.</li>
+<li><b>Overview (home):</b> four tiles (active projects, decisions waiting, total spend, releases shipped); the inbox of decisions waiting, shown as one line when empty; then one row per project with seven stage segments (done, waiting for you, running, not started, not required), the current step and who it waits on, spend (against the budget if one is set), and steps done (the total leaves out stages that do not apply, such as Work Intake when no issues were added, and is the same on the overview, the sidebar and the project page). Decisions waiting counts each step once, even when a run is also waiting at its prompt. Finished projects get a Released or Completed chip and sit in their own group. The whole row opens the project; times are relative with the UTC time on hover. The tab title shows how many decisions are waiting.</li>
 <li><b>Project page:</b> a sticky "Needs you" badge that jumps to the approval card; a strip of seven stage circles; each stage is a collapsible row with its steps, its human checkpoint and its description. The approval card shows the document, then Approve, the feedback box and Send back, with the note that the approval is written to the ledger with the file's hash.</li>
 <li><b>Sidebar:</b> a status dot per project (amber needs you, blue running, green complete), full name on hover, and a search box once there are more than eight projects.</li>
+<li><b>Hide project</b> takes a project off the lists (with Show hidden and Unhide to bring it back; its waiting decisions still show in the inbox). Work Intake and SRE can be marked as not needed for a project and are then left out of its totals and of Run everything. The first stage used to be called Triage and is now Work Intake.</li>
 <li>Notices appear in the corner of the page, not as pop-up boxes, and the Skip step asks for a name and a reason in a form on the page. Dark mode follows the system setting.</li>
 <li>Limits of the redesign: it has been checked on a wide desktop browser only, not on a phone, and the search box and dark mode were not exercised.</li>
 <li>Approve or send back each draft, record the human handoff decision, add documents, set the repository and the ticket.</li>
 <li><b>Re-check selected (n):</b> tick only the steps you want re-run, to save tokens.</li>
 <li><b>Parallel read-only steps:</b> Review's six independent checks (correctness, interfaces, security, reliability, accessibility, cost) run at the same time to save wall-clock time.</li>
 <li><b>Home page inbox:</b> every approval, decision and form waiting across all projects, in one list.</li>
-<li><b>Run everything:</b> starts Triage (if issues were added), Architect, Coder, QA, Review and Release in order as each is approved. It stops at every approval or form, at anything a person must supply, at a failed step, at the spend limit, at a step the skip plan suggests leaving out, and before promotion, which it never starts. SRE is not included. Only the fake-model chain is tested; a real run has not been done.</li>
+<li><b>Run everything:</b> starts Work Intake (if issues were added), Architect, Coder, QA, Review and Release in order as each is approved. It stops at every approval or form, at anything a person must supply, at a failed step, at the spend limit, at a step the skip plan suggests leaving out, and before promotion, which it never starts. SRE is not included. Only the fake-model chain is tested; a real run has not been done.</li>
 <li><b>Who answered:</b> each answer is recorded as coming from the page or from the operator (a separate token), so an assistant's answers are no longer indistinguishable from the user's.</li>
 <li><b>Rework:</b> one button sends open QA defects and undecided Review findings to the Coder as <code>inputs/rework.md</code>, at most 3 rounds.</li>
 <li>Per-agent model choice with <code>SDLC_MODEL_&lt;AGENT&gt;</code> (hyphens become underscores: <code>SDLC_MODEL_CODER_EDIT</code>), for example Haiku for Architect, QA and Review and Sonnet for Coder. Every call records its model and a prompt hash.</li>
@@ -133,7 +134,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <p class="small">The web UI run also showed a real saving: the app's own Claude call was loading about 43,000 tokens per question; a fix on a separate branch cut that to about 3,000 and a typical answer to about 3 seconds.</p>
 
 <h2>9. Tests</h2>
-<p>The orchestrator has an automated suite of 596 tests. All of them use a fake model call, so running them costs nothing. The suite covers the step rules, the approval ledger, the audit log and its chain, staleness, rework, Run everything, the web page and API, and the parallel and re-check logic. <code>docs/ARCHITECTURE.md</code> maps each acceptance check to the test that proves it.</p>
+<p>The orchestrator has an automated suite of 600 tests. All of them use a fake model call, so running them costs nothing. The suite covers the step rules, the approval ledger, the audit log and its chain, staleness, rework, Run everything, the web page and API, and the parallel and re-check logic. <code>docs/ARCHITECTURE.md</code> maps each acceptance check to the test that proves it.</p>
 
 <h2>10. Known limits and open items</h2>
 <div class="callout warn"><b>Delegated approvals are not independent sign-offs.</b> In both runs the operator (an AI assistant) answered most approval prompts on the user's behalf. Only the human decisions the rules reserve for a person (the Coder handoff, the disposition waivers, the promotion) came from the user. The page now records whether an answer came from the page or the operator, but the approvals ledger itself still has no "delegated" marker, and the runs above predate it.</div>
@@ -165,7 +166,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <p>Requirements: Python 3.8+, the <code>claude</code> CLI installed and logged in, and <code>pytest</code> for the tests.</p>
 <ul>
 <li><code>git clone https://github.com/karitselmuthu/AI_SDLC_Setup.git &amp;&amp; cd AI_SDLC_Setup</code></li>
-<li><code>pip install pytest &amp;&amp; pytest -q</code> (596 tests, free: fake model calls)</li>
+<li><code>pip install pytest &amp;&amp; pytest -q</code> (600 tests, free: fake model calls)</li>
 <li><code>python3 web/app.py --port 8765</code>, then open <code>http://127.0.0.1:8765/</code></li>
 <li>To control cost, set for example <code>SDLC_MODEL_ARCHITECT=haiku SDLC_MODEL_CODER=sonnet SDLC_MODEL_QA=haiku SDLC_MODEL_REVIEW=haiku</code> before starting the page.</li>
 </ul>
