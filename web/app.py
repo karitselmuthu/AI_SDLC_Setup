@@ -38,6 +38,7 @@ from sre import agent as sre_agent  # noqa: E402
 from triage import agent as triage_agent  # noqa: E402
 from review import agent as review_agent  # noqa: E402
 import audit  # noqa: E402
+import chain  # noqa: E402
 import skipplan  # noqa: E402
 from coder import adapters  # noqa: E402
 
@@ -448,8 +449,39 @@ def sre_incidents(pid):
     return [json.loads((f).read_text()) | {"id": f.parent.name} for f in sorted(root.glob("INC-*/incident.json"))] if root.exists() else []
 
 
+UPSTREAM_AGENTS = ("coder", "qa", "review", "release")
+
+
+def upstream(pid, agent):
+    """A hash of what this stage's approvals depend on: the Coder on the approved scope and design, QA and Review on the code and the ticket,
+    Release on the code. When it differs from the hash recorded at an approval, that approval is out of date."""
+    d, p = pdir(pid), load(pid)
+    if agent == "coder":
+        parts = [chain.file_sha(d / "triage" / "briefs" / "approved-scope.md"), chain.file_sha(d / "architect" / "briefs" / "solution-baseline.md")]
+    elif agent in ("qa", "review"):
+        parts = [chain.code_fingerprint(p.get("repo")), chain.file_sha(d / "inputs" / "ticket.md")]
+    elif agent == "release":
+        parts = [chain.code_fingerprint(p.get("repo"))]
+    else:
+        return ""
+    return chain.sha("|".join(parts).encode()) if any(parts) else ""
+
+
+def answer_rows(pid):
+    f = pdir(pid) / "answers.log"
+    rows = []
+    for line in (f.read_text().splitlines() if f.exists() else []):
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            pass
+    return rows
+
+
 def steps_status(pid, agent):
     mod, out = MODS[agent], []
+    now = upstream(pid, agent) if agent in UPSTREAM_AGENTS else ""
+    rows = answer_rows(pid) if now else []
     for name, (_, file, reviewers, prior) in mod.STEPS.items():
         roles = reviewers if isinstance(reviewers, list) else [reviewers]
         briefs = briefs_of(pid, agent, name)
@@ -464,6 +496,10 @@ def steps_status(pid, agent):
         sk = baseline.skipped(briefs, file) if code == "approved" else None
         if sk:
             code, text = "skipped", f"Skipped by {sk['reviewer'][len('SKIPPED by '):]}: {sk['reason']}"
+        if now and code == "approved":
+            was = next((r.get("upstream") for r in reversed(rows) if r.get("agent") == agent and r.get("step") == name and r.get("answer") == "y"), "")
+            if was and was != now:
+                code, text = "stale", "Out of date: the approved scope, design or code changed after this was approved. Run it again."
         skippable = name in skipplan.SKIPPABLE.get(agent, []) and code in ("todo", "draft", "partial", "edited", "stale")
         out.append(dict(name=name, label=LABELS[agent][name], file=file, status=code, text=text, ready=ready, produced=(briefs / file).exists(),
                         roles=[dict(role=r, approved=r in signed) for r in roles], skippable=skippable,
@@ -473,10 +509,33 @@ def steps_status(pid, agent):
 
 def record_answer(pid, run, role, answer, source):
     """Append-only record of who answered each prompt: source is "page" (a click on the page) or "operator" (a driver script with the operator token)."""
-    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=run.agent, step=run.step, role=role, answer=answer, source=source)
+    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=run.agent, step=run.step, role=role, answer=answer, source=source, upstream=upstream(pid, run.agent))
     with open(pdir(pid) / "answers.log", "a") as f:
         f.write(json.dumps(row) + "\n")
     audit.log("answer", source, "approve" if answer == "y" else "send back", f"{run.agent}:{run.step}", role, where=pdir(pid) / "audit.jsonl")
+
+
+EVIDENCE = [("scope", "triage", "approved-scope.md"), ("design", "architect", "solution-baseline.md"), ("qa", "qa", "qa-recommendation.md"),
+            ("review", "review", "disposition-record.md"), ("release", "release", "deployment-log.md")]
+
+
+def evidence(pid):
+    """What the approvals of this project cover: each stage's closing document with its hash and approvers, the code fingerprint, the waivers in force,
+    and any step that is stale because scope, design or code changed after it was approved."""
+    p, d = load(pid), pdir(pid)
+    items = []
+    for what, agent, file in EVIDENCE:
+        b = d / agent / "briefs"
+        sha = chain.file_sha(b / file)
+        rec = baseline.latest(b).get(file)
+        items.append(dict(covers=what, file=f"{agent}/briefs/{file}", sha256=sha, approved_by=baseline.signed_roles(b, file, sha) if sha and rec else [],
+                          approved_current=bool(rec and rec["sha256"] == sha)))
+    repo = p.get("repo")
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip() if repo else ""
+    stale = [f"{a}:{s['name']}" for a in UPSTREAM_AGENTS if a in MODS for s in steps_status(pid, a) if s["status"] == "stale"]
+    return dict(project=pid, generated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"), items=items,
+                code=dict(repo=repo, head=head, fingerprint=chain.code_fingerprint(repo)), stale_steps=stale,
+                waivers=review_agent.waiver_status(d / "review" / "briefs"))
 
 
 def inbox():
@@ -1031,6 +1090,9 @@ class Handler(BaseHTTPRequestHandler):
                     items.append(dict(id=p["id"], name=p["name"], created=p["created"], kind=p.get("kind", "existing"), done=done, total=total,
                                       updated=datetime.fromtimestamp(f.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")))
                 return self._send(200, items)
+            m = re.fullmatch(r"/api/projects/([^/]+)/evidence", u.path)
+            if m:
+                return self._send(200, evidence(m.group(1)))
             if u.path == "/api/inbox":
                 return self._send(200, inbox())
             m = re.fullmatch(r"/api/projects/([^/]+)", u.path)
