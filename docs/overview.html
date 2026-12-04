@@ -107,7 +107,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 
 <h2>7. The web page</h2>
 <ul>
-<li><b>Overview (home):</b> four tiles (active projects, decisions waiting, total spend, releases shipped); the inbox of decisions waiting, shown as one line when empty; then one row per project with seven stage segments (done, waiting for you, running, not started, not required), the current step and who it waits on, spend (against the budget if one is set), and steps done. Finished projects get a Released or Completed chip and sit in their own group. The whole row opens the project; times are relative with the UTC time on hover. The tab title shows how many decisions are waiting.</li>
+<li><b>Overview (home):</b> four tiles (active projects, decisions waiting, total spend, releases shipped); the inbox of decisions waiting, shown as one line when empty; then one row per project with seven stage segments (done, waiting for you, running, not started, not required), the current step and who it waits on, spend (against the budget if one is set), and steps done (the total leaves out stages that do not apply, such as Triage when no issues were added, and is the same on the overview, the sidebar and the project page). Decisions waiting counts each step once, even when a run is also waiting at its prompt. Finished projects get a Released or Completed chip and sit in their own group. The whole row opens the project; times are relative with the UTC time on hover. The tab title shows how many decisions are waiting.</li>
 <li><b>Project page:</b> a sticky "Needs you" badge that jumps to the approval card; a strip of seven stage circles; each stage is a collapsible row with its steps, its human checkpoint and its description. The approval card shows the document, then Approve, the feedback box and Send back, with the note that the approval is written to the ledger with the file's hash.</li>
 <li><b>Sidebar:</b> a status dot per project (amber needs you, blue running, green complete), full name on hover, and a search box once there are more than eight projects.</li>
 <li>Notices appear in the corner of the page, not as pop-up boxes, and the Skip step asks for a name and a reason in a form on the page. Dark mode follows the system setting.</li>
@@ -133,7 +133,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <p class="small">The web UI run also showed a real saving: the app's own Claude call was loading about 43,000 tokens per question; a fix on a separate branch cut that to about 3,000 and a typical answer to about 3 seconds.</p>
 
 <h2>9. Tests</h2>
-<p>The orchestrator has an automated suite of 595 tests. All of them use a fake model call, so running them costs nothing. The suite covers the step rules, the approval ledger, the audit log and its chain, staleness, rework, Run everything, the web page and API, and the parallel and re-check logic. <code>docs/ARCHITECTURE.md</code> maps each acceptance check to the test that proves it.</p>
+<p>The orchestrator has an automated suite of 596 tests. All of them use a fake model call, so running them costs nothing. The suite covers the step rules, the approval ledger, the audit log and its chain, staleness, rework, Run everything, the web page and API, and the parallel and re-check logic. <code>docs/ARCHITECTURE.md</code> maps each acceptance check to the test that proves it.</p>
 
 <h2>10. Known limits and open items</h2>
 <div class="callout warn"><b>Delegated approvals are not independent sign-offs.</b> In both runs the operator (an AI assistant) answered most approval prompts on the user's behalf. Only the human decisions the rules reserve for a person (the Coder handoff, the disposition waivers, the promotion) came from the user. The page now records whether an answer came from the page or the operator, but the approvals ledger itself still has no "delegated" marker, and the runs above predate it.</div>
@@ -165,7 +165,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <p>Requirements: Python 3.8+, the <code>claude</code> CLI installed and logged in, and <code>pytest</code> for the tests.</p>
 <ul>
 <li><code>git clone https://github.com/karitselmuthu/AI_SDLC_Setup.git &amp;&amp; cd AI_SDLC_Setup</code></li>
-<li><code>pip install pytest &amp;&amp; pytest -q</code> (595 tests, free: fake model calls)</li>
+<li><code>pip install pytest &amp;&amp; pytest -q</code> (596 tests, free: fake model calls)</li>
 <li><code>python3 web/app.py --port 8765</code>, then open <code>http://127.0.0.1:8765/</code></li>
 <li>To control cost, set for example <code>SDLC_MODEL_ARCHITECT=haiku SDLC_MODEL_CODER=sonnet SDLC_MODEL_QA=haiku SDLC_MODEL_REVIEW=haiku</code> before starting the page.</li>
 </ul>
