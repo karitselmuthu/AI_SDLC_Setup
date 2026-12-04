@@ -23,7 +23,7 @@ Facts (test results, counts, verdicts, status) are computed by plain code from r
 
 [How the pieces fit](#how-the-pieces-fit) · [Quick start](#quick-start) · [Ideas that apply everywhere](#ideas-that-apply-everywhere) ·
 [Triage agent](#triage-agent-4-steps) · [Architect agent](#architect-agent-12-steps) · [Coding agent](#coding-agent-9-steps) · [Review agent](#review-agent-10-steps) · [QA agent](#qa-agent-10-steps) · [Release agent](#release-agent-9-steps) · [SRE agent](#sre-agent-9-steps) · [Web page](#web-page) ·
-[Repository layout](#repository-layout) · [Testing](#testing) · [Adding a step](#adding-or-changing-a-step) · [Limits](#limits)
+[Repository layout](#repository-layout) · [Testing](#testing) · [Adding a step](#adding-or-changing-a-step) · [Limits](#limits) · [Architecture views](docs/ARCHITECTURE.md) · [Approval gates](docs/GATES.md)
 
 ## How the pieces fit
 
@@ -163,6 +163,24 @@ the QA recommendation lists what was skipped as a limitation. Running the step l
 | QA | nonfunctional | the approved scope and risk plan state no performance, accessibility, security, reliability or compatibility expectation |
 | | explore | 2 files or fewer and 80 lines or fewer changed, and no High-rated risk |
 
+
+### Audit log
+
+Everything that matters is appended to one log, `audit.jsonl` (in `SDLC_WORKSPACE`, so `projects/<id>/audit.jsonl` for the web page; git-ignored): model calls
+(agent, step, model, cost), approvals and skips (who, file, content hash), answers to prompts (page or operator), step starts, every command the Release and SRE
+agents run (start and end, secrets masked), the local checks, and hand-off and rework decisions. Each row has the actor, action, target, result and a UTC
+time, and carries the hash of the row before it. `python audit.py verify [FILE]` reports a broken chain, so an edited or deleted row is detected.
+A Release or SRE command is **not run** if the log cannot be written. Limits: this shows tampering, it cannot stop someone who can write the folder from rewriting
+the whole file; and what the model reads inside one `claude` call is limited by its tool list, not logged call by call.
+
+### Approval gates and what an approval covers
+
+[docs/GATES.md](docs/GATES.md) lists every gate (who approves, the evidence file, what it builds on); `python gates.py` regenerates it from the code and a test fails if it is stale.
+An approval is tied to what it was given: the Coder's to the approved scope and design, QA's and Review's to the production code (tests are left out, because QA adds them)
+and the ticket, Release's to the code. The page records a hash of that at the click, and when it changes the step shows **stale** and must be approved again.
+`GET /api/projects/<id>/evidence` returns what a project's approvals cover: each stage's closing document with hash and approvers, the code fingerprint, the waivers
+in force and the stale steps. Approvals made from the command line, or before this existed, carry no hash and are never made stale by it.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) draws the overview and the Engineering, Assurance and Operations views.
 
 ### Token and cost measurement
 
@@ -558,6 +576,11 @@ same project, cannot start the same step; the lock of a dead process is taken ov
 and `operator` for a script that sends the token in `web/.operator-token` (written at start, git-ignored). It is a label, not authentication: anyone who can read
 that folder can use either token.
 
+**Rework.** On the QA and Review tracks, **Send open findings back to Coding** writes `inputs/rework.md` from the QA defects that are not fixed, closed or waived
+and the Critical and High findings nobody has decided: each with its id, source, severity and the hash of the report it came from. The Coder reads it as an input.
+After 3 rounds it refuses and a person must decide (change the scope, waive, or stop). A failed rollback adds an **Escalation** section to the recovery record. SRE
+follow-up actions already reach Triage: the import step turns them into issues tagged `sre:<incident>`.
+
 **Spend limit.** *Documents and Coder setup* has an optional project limit in USD. The model-usage line warns over 80%; at 100% no new step starts (an automatic
 run stops with a message) and you raise or clear the limit to go on. A step already running is not cut off, so the last step can overshoot by one call (or one
 parallel group); the per-call cap stays at USD 2, and the CLI's USD figure is an estimate.
@@ -673,5 +696,6 @@ Shown for the Architect; the Coding and QA agents use the same `STEPS` table pat
 - Release has run for real only as a local merge and tag, not against a cloud deployment. An unsupported target is reported, not blocked, because there is no way yet to record a specialist's sign-off.
 
 **What a sign-off proves**
+- The audit log is hash-chained, so tampering is detected, not prevented. Steps started from the command line do not take the page's step lock or record the code hash at approval.
 - Approvals and waivers are recorded decisions, not proof the risk is acceptable. There is no login: the roles are recorded and the identities are not verified, so one person can give every approval. The answer log marks whether a click on the page or a driver script answered, which is a label and not authentication.
 - Skipping a step is available on the web page only. Release and SRE steps cannot be skipped. The SRE page works on one incident at a time, and a closed incident is not reopened.
