@@ -59,7 +59,7 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
            *[x for d in EXTRA_DIRS for x in ("--add-dir", d)],
            *(["--session-id", sid, "--append-system-prompt", cfg["role"]] if new else ["--resume", sid])]
     model = ""
-    if model := os.environ.get(f"SDLC_MODEL_{agent.upper()}") or os.environ.get("SDLC_MODEL"):  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
+    if model := os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL"):  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
         cmd += ["--model", model]
     t0 = time.time()
     out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL).stdout

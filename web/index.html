@@ -62,6 +62,7 @@ summary{cursor:pointer;font-weight:600}
 </section>
 <section id="projectView" hidden>
   <div class="card"><h2 id="pname"></h2><p id="pdesc" class="muted" style="white-space:pre-wrap;margin:0"></p></div>
+  <div class="card row" id="everyCard"><button class="primary" id="everyBtn" title="Starts each stage in order (Triage if issues were added, Architect, Coder, QA, Review, Release) as the one before is approved. It pauses for every approval and for anything a person must supply, and it never starts a promotion.">Run everything (stops before promote)</button><span class="muted grow" id="everyNote"></span></div>
   <div id="note"></div>
   <div id="needs"></div>
   <div id="banner"></div>
@@ -129,7 +130,7 @@ async function refresh(){if(!cur)return;try{view=await api("GET","/api/projects/
 function render(){const p=view.project;document.title=(view.run&&view.run.pending?"● Needs you · ":"")+"AI SDLC Tracker";$("pname").textContent=p.name;$("pdesc").textContent=p.description;fillSetup();
  $("note").replaceChildren(...(p.note?[h("div",{class:"card",style:"border-color:var(--warn)"},h("b",{},"Please read: "),p.note)]:[]));
  const busy=view.run&&["running","awaiting"].includes(view.run.state);
- drawPipeline(busy);drawUsage();needs();banner();handoffCard();
+ drawPipeline(busy);drawUsage();drawEvery(busy);needs();banner();handoffCard();
  $("log").textContent=view.run&&view.run.log.length?view.run.log.join("\n"):"Nothing has run yet.";$("log").scrollTop=1e9}
 const TITLES={triage:"Triage",architect:"Architect",coder:"Coder",review:"Review",qa:"QA",release:"Release",sre:"SRE"};
 const fmt=n=>n>=1e6?(n/1e6).toFixed(2)+"M":n>=1e3?(n/1e3).toFixed(1)+"k":String(n);
@@ -147,6 +148,8 @@ function dispForm(el){const rt=view.routed||[];waiverBar(el);if(!rt.length)retur
   dispDraft={};err.style.color="var(--ok)";err.textContent=`Saved ${r.saved} decision(s)${r.undecided.length?`; still undecided: ${r.undecided.join(", ")}`:""}. Now run "Disposition of Critical and High findings".`;await refresh()}catch(e){err.style.color="";err.textContent=e.message}}},"Save decisions");
  el.append(h("div",{style:"margin-top:12px"},h("b",{},"Decisions on Critical and High findings (tech lead)"),h("div",{class:"muted"},"Only a fix removes a finding. A waiver ends on its date (High: 30 days at most, Critical: 14) and a Critical waiver also needs the Release manager's approval when you run the step."),...rows.map(x=>x.node),h("div",{class:"row"},save,err)))}
 function useLine(a){return a?`Model use so far: ${a.calls} call${a.calls===1?"":"s"}, ${fmt(a.tokens_in)} tokens in, ${fmt(a.tokens_out)} out, $${a.usd.toFixed(2)}`:"No model calls yet"}
+function drawEvery(busy){$("everyBtn").disabled=!!busy;$("everyNote").textContent=view.everything===null||view.everything===undefined?"":(view.everything||(busy?"Running: each step starts when the one before is approved.":""))}
+$("everyBtn").onclick=async()=>{try{const r=await api("POST",`/api/projects/${cur}/run-everything`,{});await refresh()}catch(e){alert(e.message)}};
 function drawUsage(){const u=view.usage,t=u.total,b=view.budget;$("usageSum").textContent=(t.calls?`Model usage: ${t.calls} calls, ${fmt(t.tokens_in)} tokens in, ${fmt(t.tokens_out)} out, $${t.usd.toFixed(2)}`:"Model usage: none yet")+(b?` of the $${b.limit.toFixed(2)} budget`+(b.level==="stop"?" (limit reached: no new step will start)":b.level==="warn"?" (over 80%)":""):"");
  $("usageBody").replaceChildren(...(t.calls?[h("table",{style:"width:100%;font-size:13px;border-collapse:collapse"},h("tr",{},...["Agent / step","Calls","Tokens in","Tokens out","USD","Seconds"].map(x=>h("th",{style:"text-align:left"},x))),
   ...Object.entries(u.agents).flatMap(([ag,a])=>[h("tr",{style:"font-weight:600"},...[ag,a.calls,fmt(a.tokens_in),fmt(a.tokens_out),"$"+a.usd.toFixed(2),a.secs].map(x=>h("td",{},String(x)))),

@@ -173,6 +173,20 @@ time, and carries the hash of the row before it. `python audit.py verify [FILE]`
 A Release or SRE command is **not run** if the log cannot be written. Limits: this shows tampering, it cannot stop someone who can write the folder from rewriting
 the whole file; and what the model reads inside one `claude` call is limited by its tool list, not logged call by call.
 
+### Choosing a model per agent
+
+`SDLC_MODEL` sets one model for every agent; `SDLC_MODEL_<AGENT>` overrides it for one (a hyphen in the name becomes an underscore): `ARCHITECT`, `CODER`, `CODER_EDIT`,
+`CODER_TEST`, `QA`, `QA_TEST`, `REVIEW`, `RELEASE`, `SRE`, `TRIAGE`. With none set the CLI's default model is used. Each `usage.jsonl` row records the model that answered.
+Cost so far (all projects, calls before the model field was added show no model): the Coder's editing and test-writing calls cost about USD 2.20 and 1.20 each and are
+about half of all spend; Review about 0.16 a call, Architect 0.2, Release 0.4, QA 0.03.
+
+A starting point, from what has been run here: Haiku for Architect, QA and Review (drafting and reading, with every output checked by code rules and then approved
+by a person), a stronger model such as Sonnet for the Coder's editing, and the same for Release and SRE, where a wrong draft is costlier. `SDLC_MODEL_ARCHITECT=haiku
+SDLC_MODEL_QA=haiku SDLC_MODEL_REVIEW=haiku SDLC_MODEL_CODER=sonnet python web/app.py`. This has not been compared on quality: the tests use a fake model, so a cheaper
+model's output is judged only by the code checks and the person approving. Try one agent at a time and read the result. Other providers: every call goes through
+`core.ask`, which runs the `claude` CLI, so only models the CLI can reach (including through an Anthropic-compatible gateway) work today; the agents that read or edit files
+depend on the CLI's tools, so replacing the CLI with a plain text API would also mean replacing those. That has not been tried.
+
 ### Approval gates and what an approval covers
 
 [docs/GATES.md](docs/GATES.md) lists every gate (who approves, the evidence file, what it builds on); `python gates.py` regenerates it from the code and a test fails if it is stale.
@@ -575,6 +589,12 @@ same project, cannot start the same step; the lock of a dead process is taken ov
 **Who answered.** Every answer to a prompt is appended to `projects/<id>/answers.log` (time, step, role, answer, `source`). `source` is `page` for a click on the page
 and `operator` for a script that sends the token in `web/.operator-token` (written at start, git-ignored). It is a label, not authentication: anyone who can read
 that folder can use either token.
+
+**Run everything.** The button at the top of a project starts the stages in order (Triage only if issues were added, then Architect, Coder, QA, Review and Release) and
+starts each next step as soon as the one before is approved, so you only answer the approvals. It stops, and says why on the page, at: every approval and form that needs
+a person (the Coder hand-off decision, Review dispositions), anything you must supply first (the repository, the ticket, the release request), a failed or stopped step,
+the spend limit, a step the skip plan suggests leaving out, and **promote**, which it never starts. SRE is not part of it (it needs an incident and evidence). Press it
+again to carry on after you have dealt with what it stopped on; **Stop** ends it.
 
 **Rework.** On the QA and Review tracks, **Send open findings back to Coding** writes `inputs/rework.md` from the QA defects that are not fixed, closed or waived
 and the Critical and High findings nobody has decided: each with its id, source, severity and the hash of the report it came from. The Coder reads it as an input.

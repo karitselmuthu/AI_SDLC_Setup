@@ -908,6 +908,7 @@ def take_lock(pid, agent, step):
 class Manager:
     def __init__(self):
         self.runs = {}  # project id -> the runs of the current batch (one, or several for a parallel group)
+        self.everything = {}  # project id -> "" while Run everything is going, else why it stopped
 
     def of(self, pid):
         return self.runs.get(pid, [])
@@ -962,9 +963,45 @@ class Manager:
                         self.runs[pid].append(r)
             return first
 
+    ORDER = ("triage", "architect", "coder", "qa", "review", "release")  # SRE needs an incident and evidence, so a person starts it
+
+    def advance(self, pid):
+        """Run everything: start the next stage that is not finished. Returns "" if a step was started, else why it stopped. Never starts a promotion."""
+        p = load(pid)
+        for agent in self.ORDER:
+            if agent in NOTES.get(p.get("kind", "existing"), {}):
+                continue
+            st = steps_status(pid, agent)
+            if all(s["status"] in ("approved", "skipped") for s in st):
+                continue
+            if agent == "triage" and not any(x["kind"] == "issues" for x in p["docs"]):
+                continue  # no issues were added: nothing to sort
+            step = next_step(pid, agent)
+            name = dict((x[0], x[1]) for x in PIPELINE)[agent]
+            if not step:
+                return f"{name}: the next step is waiting on an earlier one or on a person. Open it to see what is needed."
+            if (agent, step) in NEVER_AUTO:
+                return f"Stopped before {step}: a promotion is never started automatically. Open the Release agent, check the commands and start it yourself."
+            if why := next(x["suggest"] for x in st if x["name"] == step):
+                return f"Paused before {name} step {step}: it may not be needed ({why}) Skip it or run it from the page."
+            try:
+                self.start(pid, agent, step, auto=True)
+            except ValueError as e:
+                return f"{name}: {e}"
+            return ""
+        return "Everything up to promotion is approved."
+
+    def run_everything(self, pid):
+        if self.active_runs(pid):
+            raise ValueError("A step is already running for this project. Answer it or stop it first.")
+        self.everything[pid] = ""
+        self.everything[pid] = self.advance(pid)
+
     def finished(self, run):
         if getattr(run, "lock", None):
             run.lock.unlink(missing_ok=True)
+        if run.pid in self.everything and run.state in ("failed", "stopped"):
+            self.everything[run.pid] = f"Stopped: {run.agent} {run.step} {run.state}."
         if not (run.auto and run.state == "done"):
             return
         if any(r is not run and (r.state in ("running", "awaiting") or r.state in ("failed", "stopped")) for r in self.of(run.pid)):
@@ -974,8 +1011,12 @@ class Manager:
         else:
             step = next_step(run.pid, run.agent)
         if not step:
+            if run.pid in self.everything:  # the stage is finished: carry on with the next one
+                self.everything[run.pid] = self.advance(run.pid)
             return
         if (run.agent, step) in NEVER_AUTO:
+            if run.pid in self.everything:
+                self.everything[run.pid] = f"Stopped before {step}: a promotion is never started automatically. Open the Release agent, check the commands and start it yourself."
             with LOCK:
                 run.log.append(f"[auto] paused before {step}: a promotion is never started automatically. Start it from the page, then authorize the commands.")
             return
@@ -1016,7 +1057,7 @@ def project_view(pid):
         dec = [json.loads(x) for x in (cb / "handoff-decisions.log").read_text().splitlines()] if (cb / "handoff-decisions.log").exists() else []
         hand = dict(ready=iss is not None, counts=handoff.counts_line(iss) if iss else "", needs_reason=handoff.needs_reason(iss) if iss else [],
                     decisions=dec[-3:])
-    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), pipeline=pipeline(p.get("kind", "existing")), usage=usage(pid), budget=budget_state(pid, p), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
+    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), pipeline=pipeline(p.get("kind", "existing")), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
 
 
 def incident_action(pid, data):
@@ -1160,7 +1201,7 @@ class Handler(BaseHTTPRequestHandler):
             u = urlparse(self.path).path
             if u == "/api/projects":
                 return self._send(200, create(data))
-            m = re.fullmatch(r"/api/projects/([^/]+)/(docs|settings|run|respond|stop|handoff-decision|skip|incident|dispositions|rework)", u)
+            m = re.fullmatch(r"/api/projects/([^/]+)/(docs|settings|run|run-everything|respond|stop|handoff-decision|skip|incident|dispositions|rework)", u)
             if not m:
                 return self._send(404, {"error": "Not found."})
             pid, act = m.groups()
@@ -1171,6 +1212,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, settings(pid, data))
             if act == "skip":
                 return self._send(200, skip(pid, data))
+            if act == "run-everything":
+                MANAGER.run_everything(pid)
+                audit.log("run", self.source, "start", "run-everything", MANAGER.everything.get(pid) or "started", where=pdir(pid) / "audit.jsonl")
+                return self._send(200, {"note": MANAGER.everything.get(pid)})
             if act == "rework":
                 return self._send(200, rework(pid, self.source))
             if act == "dispositions":
@@ -1197,6 +1242,7 @@ class Handler(BaseHTTPRequestHandler):
                 record_answer(pid, run, role, data["answer"], self.source)
                 return self._send(200, {"ok": True})
             if act == "stop":
+                MANAGER.everything.pop(pid, None)
                 for q in MANAGER.active_runs(pid):
                     q.auto = False
                     q.stop()
