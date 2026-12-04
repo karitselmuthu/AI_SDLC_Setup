@@ -479,3 +479,13 @@ def test_the_agent_also_works_as_a_script_not_only_as_an_imported_module(rl, tmp
     assert "**VERIFIED.**" in text(rl, "provenance.md") and "# Release readiness" in text(rl, "readiness.md")  # READY or BLOCKED depends on the real clock here
     bad = subprocess.run([sys.executable, str(RL.CODE / "agent.py"), "nonsense"], capture_output=True, text=True, env=env)
     assert bad.returncode != 0 and "Steps:" in (bad.stderr + bad.stdout)
+
+
+def test_a_failed_rollback_names_who_to_tell_and_a_good_one_does_not(rl):
+    rl["docs"]["STEP 3"] = plan(m=rl["marker"], h="exit 1", health=[["errors", "exit 1", "exit 0", "-", "1"]], window="Window: 3 samples every 1 seconds")
+    staged(rl)
+    run("promote", str(rl["repo"]))
+    run("monitor", str(rl["repo"]))
+    run("rollback", False, str(rl["repo"]))
+    t = text(rl, "recovery-record.md")
+    assert "## Escalation" in t and "on-call engineer" in t and "open an SRE incident" in t

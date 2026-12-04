@@ -761,7 +761,10 @@ def run_rollback(manual=False, repo=None):
                         "## Actions\n" + (result_table(res) + tails(res) if res else "None ran."),
                         "## State after rollback\n" + ("\n".join(f"- {n}: {'healthy' if ok else 'STILL FAILING'}" for n, ok in after) if after else "Not verified: " + ("a rollback step failed or no check exists" if go else "no rollback ran") + "."),
                         "## Remaining risk\n" + ("- The previous version is serving traffic and every health check passes." if healthy else "- The service state after the incident is NOT confirmed healthy. A person must verify it now." if go
-                                                 else "- None from rollback. See the rollout health record.")]) + "\n"
+                                                 else "- None from rollback. See the rollout health record."),
+                        *(["## Escalation\n**Required now.** The rollback did not restore a confirmed healthy service. Keep the release paused, tell the on-call engineer "
+                           "and the incident owner now, and open an SRE incident for this service (add the incident note, then run the SRE steps). This agent pages nobody."]
+                          if go and not healthy else [])]) + "\n"
     print(body.split("## Actions")[0])
     finish("rollback", briefs, body)
 

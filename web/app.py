@@ -538,6 +538,41 @@ def evidence(pid):
                 waivers=review_agent.waiver_status(d / "review" / "briefs"))
 
 
+MAX_REWORK_ROUNDS = 3  # after this many send-backs a person decides: change the scope, waive, or stop
+
+
+def rework_items(pid):
+    """What is still open after QA and Review: defects whose status is not fixed, closed or waived, and Critical or High findings nobody has decided yet."""
+    d, items = pdir(pid), []
+    qa = d / "qa" / "briefs" / "defect-report.md"
+    for line in (qa.read_text().splitlines() if qa.exists() else []):
+        c = [x.strip() for x in line.strip().strip("|").split("|")]
+        if len(c) >= 4 and re.fullmatch(r"DEF\d+", c[0]) and not re.search(r"(?i)fixed and retested|closed|withdrawn|rejected|waived", c[-1]):
+            items.append(dict(source="QA defect report", id=c[0], severity=c[2].split(".")[0][:40], text=c[1][:200], evidence="qa/briefs/defect-report.md"))
+    decided = {x.get("finding") for x in saved_dispositions(pid)}
+    items += [dict(source="Review report", id=f["id"], severity=f["severity"], text=f["text"][:300], evidence="review/briefs/review-report.md")
+              for f in routed_findings(pid) if f["id"] not in decided]
+    return items
+
+
+def rework(pid, source):
+    """Write the open findings as the Coder's rework input, each with the file (and its hash) it came from, and record the send-back. Code only, no model."""
+    items = rework_items(pid)
+    if not items:
+        raise ValueError("Nothing to send back: QA has no open defect and Review has no undecided Critical or High finding.")
+    d = pdir(pid)
+    f = d / "inputs" / "rework.md"
+    prev = re.search(r"(?m)^Round: (\d+)", f.read_text()) if f.exists() else None
+    n = int(prev.group(1)) + 1 if prev else 1
+    if n > MAX_REWORK_ROUNDS:
+        raise ValueError(f"These findings have been sent back {MAX_REWORK_ROUNDS} times and are still open. A person must decide: change the scope, waive them, or stop.")
+    rows = "\n".join(f"| {i['id']} | {i['source']} | {i['severity']} | {i['text'].replace('|', '/')} | `{i['evidence']}` sha256 {chain.file_sha(d / i['evidence'])[:12]} |" for i in items)
+    f.write_text(f"# Rework for the Coder\n\nRound: {n} of {MAX_REWORK_ROUNDS}\n\nWritten by code from the QA defect report and the Review report. Address each item or say why not; "
+                f"the next QA and Review round starts from the new code.\n\n| ID | Source | Severity | Finding | Evidence |\n|---|---|---|---|---|\n{rows}\n")
+    audit.log("decision", source, "send back to coding", f"rework round {n}", f"{len(items)} item(s)", where=d / "audit.jsonl")
+    return dict(round=n, items=len(items), file="inputs/rework.md")
+
+
 def inbox():
     """Every decision waiting on a person, across all projects, from the ledger (same check as the stage pages) and from runs stopped at a prompt.
     ponytail: Review dispositions and the coder hand-off decision are not listed yet; they are still decided on their own pages."""
@@ -753,6 +788,7 @@ def step_args_rest(p, agent, step, d, src, notes):
         # the ticket cites the architect's requirement IDs, so the approved-or-not baseline and requirements are supplied as design input
         arch = [str(pdir(p["id"]) / "architect" / "briefs" / f) for f in ("solution-baseline.md", "requirements.md", "human-approval.md")
                 if (pdir(p["id"]) / "architect" / "briefs" / f).exists()]
+        arch += [str(pdir(p["id"]) / "inputs" / "rework.md")] if (pdir(p["id"]) / "inputs" / "rework.md").exists() else []
         return [str(d / "ticket.md"), *[x for x in src if not x.endswith("project-brief.md")], *arch, *repo]
     if step == "tests":
         return repo + [a for c in p["checks"] for a in ("--check", c)]
@@ -1124,7 +1160,7 @@ class Handler(BaseHTTPRequestHandler):
             u = urlparse(self.path).path
             if u == "/api/projects":
                 return self._send(200, create(data))
-            m = re.fullmatch(r"/api/projects/([^/]+)/(docs|settings|run|respond|stop|handoff-decision|skip|incident|dispositions)", u)
+            m = re.fullmatch(r"/api/projects/([^/]+)/(docs|settings|run|respond|stop|handoff-decision|skip|incident|dispositions|rework)", u)
             if not m:
                 return self._send(404, {"error": "Not found."})
             pid, act = m.groups()
@@ -1135,6 +1171,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, settings(pid, data))
             if act == "skip":
                 return self._send(200, skip(pid, data))
+            if act == "rework":
+                return self._send(200, rework(pid, self.source))
             if act == "dispositions":
                 return self._send(200, save_dispositions(pid, data))
             if act == "incident":
