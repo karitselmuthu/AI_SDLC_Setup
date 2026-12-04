@@ -286,6 +286,15 @@ def apply_settings(pid, data, p):
         if text:
             (pdir(pid) / "inputs/ticket.md").write_text(text + "\n")
         p["ticket"] = bool(text) or p["ticket"]
+    if "budget_usd" in data:
+        raw = str(data["budget_usd"] or "").strip().lstrip("$")
+        try:
+            val = float(raw) if raw else 0.0
+        except ValueError:
+            raise ValueError("The budget must be a number of US dollars, or empty for no limit.") from None
+        if not 0 <= val <= 100000:
+            raise ValueError("The budget must be between 0 and 100000 US dollars.")
+        p["budget_usd"] = round(val, 2) or None
     if "actions" in data:
         p["actions"] = [c.strip()[:200] for c in data["actions"] if isinstance(c, str) and c.strip()][:5]
     if "checks" in data:
@@ -368,6 +377,19 @@ def usage(pid):
             row["secs"] = round(row["secs"] + float(r.get("secs", 0)), 1)
     total = {k: sum(a[k] for a in by.values()) for k in ("calls", "tokens_in", "tokens_out")} | {"usd": round(sum(a["usd"] for a in by.values()), 4)}
     return dict(agents=by, total=total)
+
+
+BUDGET_WARN = 0.8  # share of the limit at which the page warns; at 100% no new step starts
+
+
+def budget_state(pid, p=None):
+    """The project's spend limit against what usage.jsonl says was spent. A running step is never cut off mid-call (the per-call cap in core.py bounds it),
+    so the last step can overshoot the limit by at most what one call, or one parallel group of calls, costs. The CLI's USD figure is an estimate."""
+    limit = (p or load(pid)).get("budget_usd")
+    if not limit:
+        return None
+    spent = usage(pid)["total"]["usd"]
+    return dict(limit=limit, spent=spent, level="stop" if spent >= limit else "warn" if spent >= BUDGET_WARN * limit else "ok")
 
 
 def routed_findings(pid):
@@ -809,6 +831,8 @@ class Manager:
         with LOCK:
             if agent not in MODS or step not in MODS[agent].STEPS:
                 raise ValueError("Unknown step.")
+            if (b := budget_state(pid, load(pid))) and b["level"] == "stop":
+                raise ValueError(f"The project budget of ${b['limit']:.2f} is used up (${b['spent']:.2f} spent). Raise the limit in the project settings to continue.")
             group = PARALLEL.get(agent, [])
             busy = self.active_runs(pid)
             if busy and not (step in group and all(r.agent == agent and r.step in group for r in busy)):
@@ -895,7 +919,7 @@ def project_view(pid):
         dec = [json.loads(x) for x in (cb / "handoff-decisions.log").read_text().splitlines()] if (cb / "handoff-decisions.log").exists() else []
         hand = dict(ready=iss is not None, counts=handoff.counts_line(iss) if iss else "", needs_reason=handoff.needs_reason(iss) if iss else [],
                     decisions=dec[-3:])
-    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), pipeline=pipeline(p.get("kind", "existing")), usage=usage(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
+    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), pipeline=pipeline(p.get("kind", "existing")), usage=usage(pid), budget=budget_state(pid, p), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
 
 
 def incident_action(pid, data):

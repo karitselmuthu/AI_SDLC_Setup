@@ -954,3 +954,27 @@ def test_the_answer_log_tells_a_click_on_the_page_from_a_driver_with_the_operato
     rows = [json.loads(x) for x in (tmp_path / "projects" / pid / "answers.log").read_text().splitlines()]
     assert [r["source"] for r in rows] == ["page", "operator"] and rows[0]["role"] == A.ACCOUNT
     assert web("POST", f"/api/projects/{pid}/respond", dict(answer="y"), token=False, headers={"X-Token": "wrong"})[0] == 403
+
+
+def _spend(tmp_path, pid, usd):
+    with open(tmp_path / "projects" / pid / "usage.jsonl", "a") as f:
+        f.write(json.dumps(dict(agent="architect", step="architect:qualify", input=1, output=1, usd=usd)) + "\n")
+
+
+def test_budget_warns_at_80_percent_and_stops_new_steps_at_100(web, tmp_path):
+    pid = new(web)
+    assert view(web, pid)["budget"] is None  # no limit set
+    assert web("POST", f"/api/projects/{pid}/settings", dict(budget_usd="abc"))[0] == 400
+    assert web("POST", f"/api/projects/{pid}/settings", dict(budget_usd="10"))[0] == 200
+    assert view(web, pid)["budget"] == dict(limit=10.0, spent=0, level="ok")
+    _spend(tmp_path, pid, 8.5)
+    assert view(web, pid)["budget"]["level"] == "warn"
+    assert run(web, pid)[0] == 200  # still allowed
+    awaiting(web, pid)
+    web("POST", f"/api/projects/{pid}/stop", {})
+    wait(lambda: view(web, pid)["run"]["state"] == "stopped")
+    _spend(tmp_path, pid, 2.0)
+    st, e = run(web, pid)
+    assert st == 400 and "budget of $10.00 is used up" in e["error"]
+    web("POST", f"/api/projects/{pid}/settings", dict(budget_usd=""))  # an empty limit means no limit
+    assert view(web, pid)["budget"] is None
