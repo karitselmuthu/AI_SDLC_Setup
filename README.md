@@ -166,6 +166,15 @@ the QA recommendation lists what was skipped as a limitation. Running the step l
 | | explore | 2 files or fewer and 80 lines or fewer changed, and no High-rated risk |
 
 
+### Portfolio scan (many repositories at once)
+
+`python portfolio.py scan` takes a first, cheap look at every repository of a GitHub account (or `--owner NAME`, `--only a,b`, `--include-forks`), using the git login this computer already has, so private
+repositories work. It clones each one shallowly into `portfolio/repos/` (git-ignored) and reads the files: source, tests, CI, README, license, dependency and lock files, Docker, and whether secrets look committed
+(a kind and a file, never the value). It makes no model calls and **runs nothing from the repositories**, so it costs nothing and cannot execute their code. The result is `portfolio/report.md` and
+`portfolio/results.json`: one row per repository with a level (*Tests and CI present*, *Tests present, no CI*, *No tests found*, *No code*), concerns, how long since the last push and a next action, all from fixed
+rules. Tests that exist are *present, not run*, and no repository is called ready for release: that is a person's decision. Use the table to choose where the paid stages (use-case audit, Review, QA) are worth running.
+`python portfolio.py report` prints the last report again.
+
 ### Audit log
 
 Everything that matters is appended to one log, `audit.jsonl` (in `SDLC_WORKSPACE`, so `projects/<id>/audit.jsonl` for the web page; git-ignored): model calls
