@@ -790,7 +790,7 @@ def test_the_decision_form_lists_the_routed_findings_and_saves_only_decisions_th
     report_with(tmp_path, pid, ROUTED)
     v = view(web, pid)
     assert [(x["id"], x["severity"]) for x in v["routed"]] == [("C1", "High"), ("Scanner src/new.py:1", "Critical")] and "the check is skipped" in v["routed"][0]["text"] and "secret, key in code" in v["routed"][1]["text"]
-    soon = (__import__("datetime").date.today() + __import__("datetime").timedelta(days=5)).isoformat()
+    soon = (app.review_agent.today() + __import__("datetime").timedelta(days=5)).isoformat()
     code, body = web("POST", f"/api/projects/{pid}/dispositions", dict(entries=[dict(finding="C1", decision="waive", reason="too short", expires=soon)]))
     assert code == 400 and "at least 12 words" in str(body)
     code, body = web("POST", f"/api/projects/{pid}/dispositions", dict(entries=[dict(finding="C1", decision="fix", reason="The wrong result appears only for input that the caller already guards against and tests.")]))
@@ -807,7 +807,7 @@ def test_the_decision_form_lists_the_routed_findings_and_saves_only_decisions_th
 def test_the_form_file_is_exactly_what_the_disposition_step_reads(web, tmp_path):
     pid = new(web)
     report_with(tmp_path, pid, ROUTED)
-    soon = (__import__("datetime").date.today() + __import__("datetime").timedelta(days=5)).isoformat()
+    soon = (app.review_agent.today() + __import__("datetime").timedelta(days=5)).isoformat()
     web("POST", f"/api/projects/{pid}/dispositions", dict(entries=[dict(finding="C1", decision="waive", reason=WHY, expires=soon)]))
     saved = json.loads((tmp_path / "projects" / pid / "inputs" / "dispositions.json").read_text())
     assert saved == [dict(finding="C1", decision="waive", reason=WHY, expires=soon)] and app.review_agent.check_entry(saved[0], "High") == ""
@@ -819,7 +819,7 @@ def test_the_page_gets_the_waivers_with_their_days_left(web, tmp_path):
     rb = tmp_path / "projects" / pid / "review" / "briefs"
     rb.mkdir(parents=True, exist_ok=True)
     (rb / "review-report.md").write_text("r")
-    soon = (__import__("datetime").date.today() + __import__("datetime").timedelta(days=2)).isoformat()
+    soon = (app.review_agent.today() + __import__("datetime").timedelta(days=2)).isoformat()
     (rb / "dispositions.json").write_text(json.dumps(dict(report_sha256="x", entries=[dict(finding="C1", severity="High", decision="waive", reason="r", expires=soon, second_approval=False)])))
     w = view(web, pid)["waivers"]
     assert w[0]["finding"] == "C1" and w[0]["days_left"] == 2 and w[0]["state"] == "expiring" and w[0]["counts"] is False  # not approved, and the report hash differs
