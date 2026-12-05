@@ -44,10 +44,11 @@ Every gate is a person's decision. Allowed decisions: **Approve** (written to th
 | Prepare the pull request (`pr`) | Tech lead; Ticket owner | `pull-request.md` | `review-report.md` |  |
 | Human handoff to the reviewer (`handoff`) | Reviewer | `handoff-package.md` | `pull-request.md` |  |
 
-## QA Agent (Test, 10 steps)
+## QA Agent (Test, 11 steps)
 
 | Step | Who approves | Evidence (file) | Builds on | Also |
 |---|---|---|---|---|
+| Use-case audit (optional) (`usecases`) | QA lead; Developer | `use-case-audit.md` | none |  |
 | Review requirements and scope (`scope`) | QA lead; Developer | `test-scope.md` | none |  |
 | Assess quality risk (`risk`) | QA lead | `risk-plan.md` | `test-scope.md` |  |
 | Select test coverage (`coverage`) | QA lead | `test-approach.md` | `test-scope.md`, `risk-plan.md` |  |

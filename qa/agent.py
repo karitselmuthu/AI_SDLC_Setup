@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """QA agent: a senior quality analyst for one software change. Each step writes to qa/briefs/ and loops until named humans approve it.
+  python qa/agent.py usecases --repo PATH                    0. optional: use cases the repository claims, each cited and mapped to code and tests
   python qa/agent.py scope TICKET [FILE...] [--repo PATH]   1. requirements-to-test map, open questions, in/out of scope
   python qa/agent.py risk                                    2. risk-based test plan
   python qa/agent.py coverage [--repo PATH]                  3. test levels and types, coverage gaps
@@ -44,6 +45,7 @@ DEV = "Developer (the findings are accurate and the severity is fair; QA cannot 
 OWNER = "Release owner (has read the QA recommendation; the release decision itself is made by a person, not by QA)"
 # step -> (prompt, output file, reviewers (each approves separately), earlier outputs it builds on)
 STEPS = {
+    "usecases": ("usecases.md", "use-case-audit.md", [QA, DEV], []),  # optional: run on request, never counted or started by Run all / Run everything
     "scope": ("scope.md", "test-scope.md", [QA, DEV], []),
     "risk": ("risk.md", "risk-plan.md", [QA], ["test-scope.md"]),
     "coverage": ("coverage.md", "test-approach.md", [QA], ["test-scope.md", "risk-plan.md"]),
@@ -57,7 +59,8 @@ STEPS = {
                                                          "nonfunctional-report.md", "defect-report.md"]),
 }
 NEEDS_TICKET = {"scope"}
-NEEDS_REPO = {"automate", "execute", "explore", "nonfunctional", "defects"}
+OPTIONAL = {"usecases"}
+NEEDS_REPO = {"usecases", "automate", "execute", "explore", "nonfunctional", "defects"}
 SEVERITIES = ("Critical", "High", "Medium", "Low")
 DIMENSIONS = ("Performance", "Accessibility", "Security", "Reliability", "Compatibility", "Data integrity")
 KINDS = ("positive", "negative", "boundary", "state", "role", "failure")
@@ -224,7 +227,83 @@ def lost_defects(briefs, text):
     return f"Earlier defects were dropped: {', '.join(gone)}. Keep each one with its original report and add the retest result under 'Re-test'. " if gone else ""
 
 
-CHECKS = {"scope": check_scope, "risk": check_risk, "coverage": check_coverage, "design": check_design, "automate": check_automate,
+# ---- use-case audit: every citation is checked against the repository, and the status is computed from what checks out -----
+
+UC_STATUS = ("Implemented and tested", "Implemented, no test found", "Documented, no code found", "Code only, undocumented")
+UC_SOURCE = re.compile(r'([\w./-]+):(\d+)\s+"([^"]{3,300})"')
+
+
+def _file_in(repo, rel):
+    p = (pathlib.Path(repo) / rel).resolve()
+    try:
+        p.relative_to(pathlib.Path(repo).resolve())
+    except ValueError:
+        return None  # a path that leaves the repository is never evidence
+    return p if p.is_file() else None
+
+
+def _items(cell):
+    return [x.strip(" `") for x in cell.split(";") if x.strip(" `") and not re.fullmatch(r"(?i)(none|n/?a|-)\b.*", x.strip(" `"))]
+
+
+def uc_row(repo, row):
+    """(id, status computed from the verified citations or None, source, code and test counts that check out, citations that do not)."""
+    uid, _, src, code, tests, claimed = (c.strip() for c in row[:6])
+    bad, s_ok, c_ok, t_ok = [], 0, 0, 0
+    for rel, line, quote in UC_SOURCE.findall(src):
+        f, n = _file_in(repo, rel), int(line)
+        lines = f.read_text(errors="replace").splitlines() if f else []
+        near = " ".join(" ".join(lines[max(0, n - 3):n + 2]).split()).lower()
+        if f and 1 <= n <= len(lines) and " ".join(quote.split()).lower() in near:
+            s_ok += 1
+        else:
+            bad.append(f'{rel}:{line} "{quote[:40]}"')
+    for item, sep in [(x, "#") for x in _items(code)] + [(x, "::") for x in _items(tests)]:
+        rel, _, sym = item.partition(sep)
+        f = _file_in(repo, rel)
+        if f and (not sym or sym in f.read_text(errors="replace")):
+            c_ok, t_ok = (c_ok + 1, t_ok) if sep == "#" else (c_ok, t_ok + 1)
+        else:
+            bad.append(item)
+    got = (UC_STATUS[0] if t_ok else UC_STATUS[1]) if s_ok and c_ok else UC_STATUS[2] if s_ok else UC_STATUS[3] if c_ok else None
+    if c_ok and not s_ok:
+        got = UC_STATUS[3]
+    return uid, got, (s_ok, c_ok, t_ok), bad, claimed
+
+
+def check_usecases(briefs, text, repo):
+    fix = sections_missing(text, "Status", "Use cases", "Open questions", "Limitations")
+    rows = C.section_rows(text, "Use cases")[1:]
+    if not rows and not re.search(r"(?i)none found", C.section(text, "Use cases")):
+        fix += "List every use case you can evidence in the table (ID | Use case | Source | Code | Tests | Status), or write 'None found' and why. "
+    seen = set()
+    for r in rows:
+        if len(r) < 6:
+            fix += f"Row {r[0] if r else '?'} needs six columns: ID | Use case | Source | Code | Tests | Status. "
+            continue
+        uid, got, (s, c, t), bad, claimed = uc_row(repo, r)
+        if uid in seen:
+            fix += f"{uid} appears twice; give each use case its own ID. "
+        seen.add(uid)
+        if bad:
+            fix += f"{uid}: these citations do not check out (file not in the repository, quote not on or within two lines of that line, or symbol or test not in the file): {'; '.join(bad)}. Correct or remove them. "
+        if got is None:
+            fix += f"{uid} has no source and no code that check out; cite real evidence or remove the row. "
+        elif claimed.strip(" *`") != got:
+            fix += f"{uid}: Status must be '{got}' (verified: {s} source, {c} code, {t} test citation(s)), not '{claimed}'. "
+    return tail(fix)
+
+
+def usecase_summary(text, repo):
+    count = dict.fromkeys(UC_STATUS, 0)
+    for r in C.section_rows(text, "Use cases")[1:]:
+        if len(r) >= 6 and (got := uc_row(repo, r)[1]):
+            count[got] += 1
+    return ("\n## Summary (computed by code from the citations that check out)\n| Status | Use cases |\n|---|---|\n"
+            + "\n".join(f"| {k} | {v} |" for k, v in count.items()) + f"\n| Total | {sum(count.values())} |\n")
+
+
+CHECKS = {"usecases": check_usecases, "scope": check_scope, "risk": check_risk, "coverage": check_coverage, "design": check_design, "automate": check_automate,
           "explore": check_explore, "nonfunctional": check_nonfunctional, "defects": check_defects}
 
 
@@ -283,6 +362,8 @@ def run_step(name, files, repo=None):
         if gap := "\n".join(filter(None, gaps)):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))
             text = C.need_document(name, ask("qa", gap))
+        if name == "usecases":
+            text = text.rstrip() + "\n" + usecase_summary(text, repo)
         out.write_text(text)
         if C.signoff(briefs, name, out, reviewers):
             break

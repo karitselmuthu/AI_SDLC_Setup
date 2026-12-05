@@ -60,7 +60,7 @@ def qa(tmp_path, monkeypatch):
 
 
 def test_the_ten_steps_form_one_chain_and_only_two_need_no_model():
-    assert list(Q.STEPS) == ["scope", "risk", "coverage", "design", "automate", "execute", "explore", "nonfunctional", "defects", "recommend"]
+    assert list(Q.STEPS) == ["usecases", "scope", "risk", "coverage", "design", "automate", "execute", "explore", "nonfunctional", "defects", "recommend"]
     assert [s for s, v in Q.STEPS.items() if v[0] == "-"] == ["execute", "recommend"]
     assert all((Q.PROMPTS / v[0]).exists() for v in Q.STEPS.values() if v[0] != "-")
 

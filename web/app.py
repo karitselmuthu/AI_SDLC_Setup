@@ -69,7 +69,7 @@ LABELS = {
                "security": "Security and privacy", "reliability": "Reliability and performance", "accessibility": "Accessibility and usability",
                "cost": "Cost and compliance implications", "verify": "Verify the findings", "report": "Findings and scorecard",
                "disposition": "Disposition of Critical and High findings"},
-    "qa": {"scope": "Review requirements and scope", "risk": "Assess quality risk", "coverage": "Select test coverage", "design": "Design scenarios and data",
+    "qa": {"usecases": "Use-case audit (optional)", "scope": "Review requirements and scope", "risk": "Assess quality risk", "coverage": "Select test coverage", "design": "Design scenarios and data",
            "automate": "Create automated tests", "execute": "Execute and analyze tests", "explore": "Exploratory and regression testing",
            "nonfunctional": "Non-functional quality", "defects": "Report and track defects", "recommend": "Quality recommendation"},
     "release": {"request": "Receive the release request", "readiness": "Check release readiness", "plan": "Prepare the release plan", "provenance": "Verify artifact and provenance",
@@ -505,7 +505,7 @@ def steps_status(pid, agent):
         briefs = briefs_of(pid, agent, name)
         if briefs is None:
             out.append(dict(name=name, label=LABELS[agent][name], file=file, status="todo", text="Open an incident first", ready=False, produced=False,
-                            roles=[dict(role=r, approved=False) for r in roles], skippable=False, suggest=""))
+                            roles=[dict(role=r, approved=False) for r in roles], skippable=False, suggest="", optional=name in getattr(mod, "OPTIONAL", ())))
             continue
         code, text = classify(baseline.problems(briefs, {name: mod.STEPS[name]}))
         ready = not baseline.problems(briefs, {s: v for s, v in mod.STEPS.items() if v[1] in prior})
@@ -520,7 +520,7 @@ def steps_status(pid, agent):
                 code, text = "stale", "Out of date: the approved scope, design or code changed after this was approved. Run it again."
         skippable = name in skipplan.SKIPPABLE.get(agent, []) and code in ("todo", "draft", "partial", "edited", "stale")
         out.append(dict(name=name, label=LABELS[agent][name], file=file, status=code, text=text, ready=ready, produced=(briefs / file).exists(),
-                        roles=[dict(role=r, approved=r in signed) for r in roles], skippable=skippable,
+                        roles=[dict(role=r, approved=r in signed) for r in roles], skippable=skippable, optional=name in getattr(mod, "OPTIONAL", ()),
                         suggest=suggestion(pid, agent, name) if skippable and ready and code == "todo" else ""))
     return out
 
@@ -628,7 +628,7 @@ def project_rows():
             if agent not in MODS or agent in skip:
                 stages.append(dict(agent=agent, name=short, state="notreq"))
                 continue
-            st = steps_status(pid, agent)
+            st = counted(steps_status(pid, agent))
             n_ok = sum(s["status"] in ("approved", "skipped") for s in st)
             if agent == "triage" and n_ok == 0 and not any(x["kind"] == "issues" for x in p["docs"]):
                 stages.append(dict(agent=agent, name=short, state="notreq"))
@@ -733,8 +733,13 @@ def skip(pid, data):
     return {"skipped": step}
 
 
+def counted(st):
+    """The steps that count toward a stage: an optional step nobody has started is left out, so it never changes totals or what runs next."""
+    return [s for s in st if not (s.get("optional") and s["status"] == "todo")]
+
+
 def next_step(pid, agent):
-    for s in steps_status(pid, agent):
+    for s in counted(steps_status(pid, agent)):
         if s["status"] not in ("approved", "skipped"):
             return s["name"] if s["ready"] else None
     return None
@@ -1043,7 +1048,7 @@ class Manager:
             if agent in skipped(p):
                 continue
             st = steps_status(pid, agent)
-            if all(s["status"] in ("approved", "skipped") for s in st):
+            if all(s["status"] in ("approved", "skipped") for s in counted(st)):
                 continue
             if agent == "triage" and not any(x["kind"] == "issues" for x in p["docs"]):
                 continue  # no issues were added: nothing to sort
@@ -1121,7 +1126,7 @@ def project_view(pid):
                 if q["agent"] == agent and q["step"] == s["name"]:
                     s["status"], s["text"] = ("needs_you", "Needs you: " + q["pending"]["role"]) if q["pending"] else ("running", "Running")
         tracks[agent] = dict(steps=st, approved=sum(s["status"] == "approved" for s in st), skipped=sum(s["status"] == "skipped" for s in st),
-                             total=len(st), next=next_step(pid, agent))
+                             total=len(counted(st)), next=next_step(pid, agent))
     hand = None
     cb = pdir(pid) / "coder" / "briefs"
     if (cb / "handoff-package.md").exists():
@@ -1203,12 +1208,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _guard(self, post):
         host = self.headers.get("Host", "")
-        if host.rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"):
-            self._send(403, {"error": "Only 127.0.0.1 and localhost are allowed."})
+        name = host.rsplit(":", 1)[0].lower()
+        extra = name in EXTRA_HOSTS
+        if name not in ("127.0.0.1", "localhost") and not extra:
+            self._send(403, {"error": "Only 127.0.0.1, localhost and hosts in SDLC_EXTRA_HOSTS are allowed."})
             return False
         if post:
             origin = self.headers.get("Origin")
-            if origin and origin != f"http://{host}":
+            allowed = {f"http://{host}"} | ({f"https://{host}"} if extra else set())
+            if origin and origin not in allowed:
                 self._send(403, {"error": "Cross-site request refused."})
                 return False
             tok = self.headers.get("X-Token", "")
@@ -1317,6 +1325,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": str(e).strip("'\"")})
         except (ValueError, OSError, json.JSONDecodeError) as e:
             self._send(400, {"error": str(e)})
+
+
+# Extra host names the page may be reached by, for example a private Tailscale
+# name: SDLC_EXTRA_HOSTS="my-mac.tailnet.ts.net". Exact names only, comma-separated.
+# The server still listens on 127.0.0.1 only; a local proxy such as
+# "tailscale serve" forwards to it. Leave unset to allow localhost only.
+EXTRA_HOSTS = {h.strip().lower() for h in os.environ.get("SDLC_EXTRA_HOSTS", "").split(",") if h.strip()}
 
 
 def make_server(port=8765):

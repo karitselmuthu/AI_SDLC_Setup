@@ -41,7 +41,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <tr><td><b>Architect</b></td><td>12</td><td>Solution architect for a sales opportunity</td><td>Versioned, approved solution baseline: requirements, architecture, delivery approach, estimate, proposal</td></tr>
 <tr><td><b>Coder</b></td><td>9</td><td>Developer for one approved ticket</td><td>Reviewed change on a new git branch, tests, pull-request text, handoff package</td></tr>
 <tr><td><b>Review</b></td><td>10</td><td>Senior engineering reviewer</td><td>Findings that each cite a real file and line, a verification pass, a scorecard, High findings routed to a person</td></tr>
-<tr><td><b>QA</b></td><td>10</td><td>Senior quality analyst</td><td>Risk-based test plan, test cases, automated tests, execution evidence, defects, recommendation</td></tr>
+<tr><td><b>QA</b></td><td>10 (+1 optional)</td><td>Senior quality analyst</td><td>Risk-based test plan, test cases, automated tests, execution evidence, defects, recommendation; optionally an audit of the use cases a repository claims, each cited and checked against the code and tests</td></tr>
 <tr><td><b>Release</b></td><td>9</td><td>Senior release manager</td><td>Release record, readiness, versioned plan, provenance, config status, recorded promotion, health, rollback, history</td></tr>
 <tr><td><b>SRE</b></td><td>9</td><td>Site reliability engineer for a running service</td><td>Service context, health from evidence, SLO and alert risks, incident triage, runbook recommendations, incident review</td></tr>
 </table>
@@ -76,7 +76,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <tr><td><b>Architect</b></td><td>qualify, discover, assess, options, design, fit, delivery, economics, proposal, discuss, record, handoff</td></tr>
 <tr><td><b>Coder</b></td><td>understand, inspect, detect, plan, implement, tests, review, pr, handoff</td></tr>
 <tr><td><b>Review</b></td><td>context, correctness, interfaces, security, reliability, accessibility, cost, verify, report, disposition</td></tr>
-<tr><td><b>QA</b></td><td>scope, risk, coverage, design, automate, execute, explore, nonfunctional, defects, recommend</td></tr>
+<tr><td><b>QA</b></td><td>usecases (optional), scope, risk, coverage, design, automate, execute, explore, nonfunctional, defects, recommend</td></tr>
 <tr><td><b>Release</b></td><td>request, readiness, plan, provenance, config, promote, monitor, rollback, close</td></tr>
 <tr><td><b>SRE</b></td><td>context, health, risks, triage, recommend, remediate, updates, recovery, review</td></tr>
 </table>
@@ -134,7 +134,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <p class="small">The web UI run also showed a real saving: the app's own Claude call was loading about 43,000 tokens per question; a fix on a separate branch cut that to about 3,000 and a typical answer to about 3 seconds.</p>
 
 <h2>9. Tests</h2>
-<p>The orchestrator has an automated suite of 600 tests. All of them use a fake model call, so running them costs nothing. The suite covers the step rules, the approval ledger, the audit log and its chain, staleness, rework, Run everything, the web page and API, and the parallel and re-check logic. <code>docs/ARCHITECTURE.md</code> maps each acceptance check to the test that proves it.</p>
+<p>The orchestrator has an automated suite of 610 tests. All of them use a fake model call, so running them costs nothing. The suite covers the step rules, the approval ledger, the audit log and its chain, staleness, rework, Run everything, the web page and API, and the parallel and re-check logic. <code>docs/ARCHITECTURE.md</code> maps each acceptance check to the test that proves it.</p>
 
 <h2>10. Known limits and open items</h2>
 <div class="callout warn"><b>Delegated approvals are not independent sign-offs.</b> In both runs the operator (an AI assistant) answered most approval prompts on the user's behalf. Only the human decisions the rules reserve for a person (the Coder handoff, the disposition waivers, the promotion) came from the user. The page now records whether an answer came from the page or the operator, but the approvals ledger itself still has no "delegated" marker, and the runs above predate it.</div>
@@ -166,7 +166,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <p>Requirements: Python 3.8+, the <code>claude</code> CLI installed and logged in, and <code>pytest</code> for the tests.</p>
 <ul>
 <li><code>git clone https://github.com/karitselmuthu/AI_SDLC_Setup.git &amp;&amp; cd AI_SDLC_Setup</code></li>
-<li><code>pip install pytest &amp;&amp; pytest -q</code> (600 tests, free: fake model calls)</li>
+<li><code>pip install pytest &amp;&amp; pytest -q</code> (610 tests, free: fake model calls)</li>
 <li><code>python3 web/app.py --port 8765</code>, then open <code>http://127.0.0.1:8765/</code></li>
 <li>To control cost, set for example <code>SDLC_MODEL_ARCHITECT=haiku SDLC_MODEL_CODER=sonnet SDLC_MODEL_QA=haiku SDLC_MODEL_REVIEW=haiku</code> before starting the page.</li>
 </ul>

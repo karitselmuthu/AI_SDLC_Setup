@@ -444,12 +444,13 @@ Rules enforced by code, not by the prompt alone:
 - If the ticket has no acceptance criteria, or no design or pull-request text was supplied, the report says design-fit review is limited and names the missing inputs. A large or mixed-stack change is reported as not completely covered.
 - Accessibility, interfaces and cost can be skipped when the change has nothing for them (see the skip plan); the report lists what was skipped, by whom and why.
 
-## QA agent (10 steps)
+## QA agent (10 steps, plus an optional use-case audit)
 
 A senior quality analyst for one change. Same pattern as the other agents: each step writes to `qa/briefs/`, named humans approve it, approvals go to the ledger.
 
 | # | Step | Output | Model? |
 |---|---|---|---|
+| 0 | `usecases` (optional): the use cases a repository claims or implements, each cited and mapped to code and tests | `use-case-audit.md` | yes |
 | 1 | `scope`: requirements-to-test map, open questions, in/out of scope | `test-scope.md` | yes |
 | 2 | `risk`: impact and likelihood per area, prioritised | `risk-plan.md` | yes |
 | 3 | `coverage`: test levels and types, coverage gaps | `test-approach.md` | yes |
@@ -464,6 +465,13 @@ A senior quality analyst for one change. Same pattern as the other agents: each 
 ```bash
 python qa/agent.py scope TICKET [FILE...] --repo PATH     # then risk, coverage, design, automate, execute, explore, nonfunctional, defects, recommend
 ```
+
+**Use-case audit (optional).** `python qa/agent.py usecases --repo PATH` reads the README, docs, tests and entry points of any git repository (for example one cloned from GitHub with *Copy it*) and lists what it can do:
+one row per use case with `Source` (`path:line "verbatim quote"`), `Code` (`path#symbol`), `Tests` (`path::test_name`) and a `Status`. Code checks every citation: the file must be inside the repository,
+the quote must be on or within two lines of the cited line, and the symbol or test must appear in the file. A citation that does not check out is sent back once. The Status is computed by code from the
+citations that hold (`Implemented and tested`, `Implemented, no test found`, `Documented, no code found`, `Code only, undocumented`), a summary table is appended by code, and the QA lead and a developer approve it.
+It reads the repository and does not run it, so it shows what is claimed and what has evidence, not that anything works. It needs no ticket, so it also gives a bare repository something to test against.
+On the page it is the first row of the QA track, labelled optional: it is never started by *Run all* or *Run everything* and does not change a stage's step count until someone starts it.
 
 Facts come from code (counts, results, the verdict). QA cannot approve its own findings (a developer approves the defect report too), edits test
 files only, and a model that writes "approved for release" is sent back. A person makes the release decision. The web page shows it as a third track.
@@ -623,7 +631,7 @@ computer's browser can approve. Documents can only be read from a fixed list of 
 architect/        Architect agent: agent.py (STEPS table, checks, approval loop), baseline.py (approval ledger, versioned baseline)
 coder/            Coding agent: agent.py (steps and checks), adapters.py (stack checks), stack.py, diffscan.py, handoff.py
 review/           Review agent: agent.py (ten steps, evidence and verdict checks, code-built scorecard), adapters.py (stack areas and unsupported languages)
-qa/               QA agent: agent.py (ten steps, checks, execution, recommendation)
+qa/               QA agent: agent.py (ten steps plus the optional use-case audit, checks, execution, recommendation)
 triage/           Work Intake agent: agent.py (import, readiness rules, prioritize checks, scope)
 sre/              SRE agent: agent.py (nine steps, remediation gates, recovery, review facts), evidence.py (snapshots, burn rates, alert rules)
 release/          Release agent (aws.py: AWS Lambda profile): agent.py (nine steps, readiness gates, provenance, gated promotion, health, rollback), adapters.py (release targets and their checks)
