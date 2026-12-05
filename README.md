@@ -175,6 +175,14 @@ repositories work. It clones each one shallowly into `portfolio/repos/` (git-ign
 rules. Tests that exist are *present, not run*, and no repository is called ready for release: that is a person's decision. Use the table to choose where the paid stages (use-case audit, Review, QA) are worth running.
 `python portfolio.py report` prints the last report again.
 
+**Running the tests in a container.** `python portfolio.py test [--only a,b]` runs each scanned repository's Python tests in Docker (it needs the Docker engine running, for example `colima start`). The repository is copied
+to a throwaway folder without its `.git`; dependencies (`requirements.txt`, or the project itself, plus pytest) are installed with the network on; then `pytest` runs with the network **off**. The container gets no host
+environment variables, no mount except that copy, no Docker socket, runs as a non-root user with every capability dropped and a read-only root, and has memory, CPU and process limits. The **Tests run** column then says
+`PASS`, `FAIL` (some tests failed; the cause is not analysed, and a hint is added when the failures look network-related), `BLOCKED` (the install failed, the tests could not be imported, nothing was collected, or a timeout hit:
+no verdict, never counted as a pass) or `NOT RUN` (not a Python repository). Output is masked for key-shaped strings and the last lines are kept in `results.json`. Limits: Python 3.12 only, `pytest` only, heavy
+machine-learning dependencies can make the install slow or too big (that shows as BLOCKED), and tests that need a network, credentials or a service fail here by design. A PASS means the tests passed in this container, not that
+the repository is ready for release.
+
 ### Audit log
 
 Everything that matters is appended to one log, `audit.jsonl` (in `SDLC_WORKSPACE`, so `projects/<id>/audit.jsonl` for the web page; git-ignored): model calls

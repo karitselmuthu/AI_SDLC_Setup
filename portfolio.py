@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Portfolio scan: a cheap first look at many GitHub repositories. No model calls, and nothing from a repository is ever run: it is cloned (shallow) and its files are read.
   python portfolio.py scan [--owner NAME] [--only repo,repo] [--include-forks]   clone each repository and write portfolio/report.md and portfolio/results.json
+  python portfolio.py test [--only repo,repo] [--install-timeout S] [--test-timeout S]   run each repository's Python tests in a Docker container (see below)
   python portfolio.py report                                                     print the last report again
+Container test run: the repository is copied to a throwaway folder (its .git is left out), dependencies are installed with the network on, then pytest runs with the network OFF.
+The container gets no host environment variables, no host mounts except that copy, no Docker socket, runs as a non-root user with every capability dropped, a read-only root
+file system, and limits on memory, CPUs and processes. Result per repository: PASS, FAIL (some tests failed; the cause is not analysed), BLOCKED (could not install, could
+not import, collected nothing, or timed out: no verdict) or NOT RUN (stack not supported yet). Only Python repositories are supported so far.
 Per repository it records what is on disk (source, tests, CI, README, license, dependency files, Docker), whether secrets look committed (kind and file only, never the value),
 and when it was last pushed. A level and a next action follow from fixed rules. It never says a repository is ready for release: nothing was run, so tests that exist are
 "present, not run", and a person decides. Private repositories use the git login this computer already has (gh); nothing is pushed."""
@@ -10,8 +15,12 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
+import uuid
 from datetime import datetime, timezone
 
 CODE = pathlib.Path(__file__).resolve().parent
@@ -131,6 +140,112 @@ def clone(owner, name, dest):
     return r.returncode == 0
 
 
+# ---- container test run ----------------------------------------------------------------------------------------------------
+
+IMAGE = "python:3.12-slim"
+DEFAULT_INSTALL_TIMEOUT, DEFAULT_TEST_TIMEOUT = 900, 600
+TAIL_LINES = 40
+LIMITS = ["--memory", "3g", "--cpus", "2", "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
+          "--tmpfs", "/tmp:rw,size=512m"]
+NETWORK_HINT = re.compile(r"(?i)ConnectionError|getaddrinfo|Temporary failure in name resolution|Name or service not known|Network is unreachable|Max retries exceeded")
+COUNTS = re.compile(r"(\d+) (passed|failed|errors?|skipped)")
+
+
+def mask(text):
+    for _, rx in SECRETS:
+        text = rx.sub("[masked]", text)
+    return text
+
+
+def tail(text, n=TAIL_LINES):
+    return mask("\n".join(text.strip().splitlines()[-n:]))
+
+
+def docker_run(name, args, timeout):
+    """(exit code, output, timed_out). A container that runs too long is removed."""
+    try:
+        r = subprocess.run(["docker", "run", "--rm", "--name", name, *args], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        return r.returncode, r.stdout + r.stderr, False
+    except subprocess.TimeoutExpired as e:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, stdin=subprocess.DEVNULL)
+        out = e.stdout.decode(errors="ignore") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        return None, out, True
+
+
+def container_args(work, network, command):
+    """Everything the container is given. No host environment is passed on, and the only mount is the throwaway copy."""
+    return [*LIMITS, "--network", network, "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{work}:/work", "-w", "/work",
+            "-e", "HOME=/tmp", "-e", "CI=1", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "PIP_DISABLE_PIP_VERSION_CHECK=1", "-e", "PIP_NO_CACHE_DIR=1",
+            "-e", "PYTHONPATH=/work/.deps:/work:/work/src", IMAGE, "sh", "-c", command]
+
+
+def install_command(files):
+    """pytest plus the repository's own requirements, installed into the copy (/work/.deps)."""
+    if "requirements.txt" in files:
+        return "python -m pip install --target /work/.deps pytest -r requirements.txt"
+    if "pyproject.toml" in files or "setup.py" in files:
+        return "python -m pip install --target /work/.deps pytest ."
+    return "python -m pip install --target /work/.deps pytest"
+
+
+def parse_counts(out):
+    got = {}
+    for line in reversed(out.strip().splitlines()):
+        found = COUNTS.findall(line)
+        if found and re.search(r"\bin [\d.]+s\b|\d+ (passed|failed|error)", line):
+            for n, k in found:
+                got["error" if k.startswith("error") else k] = int(n)
+            break
+    return got
+
+
+def test_repo(repo, runner=docker_run, install_timeout=DEFAULT_INSTALL_TIMEOUT, test_timeout=DEFAULT_TEST_TIMEOUT, keep=False):
+    """Run a Python repository's tests in a container. Returns a record; BLOCKED means no verdict, never a pass."""
+    repo = pathlib.Path(repo)
+    t0 = time.time()
+    done = lambda status, reason, **kw: dict(status=status, reason=reason, secs=round(time.time() - t0), image=IMAGE, at=datetime.now(timezone.utc).isoformat(timespec="seconds"), **kw)
+    top = set(os.listdir(repo))
+    files = walk(repo)
+    if not any(f.endswith(".py") and TEST_PATH.search(f) for f in files):
+        return done("NOT RUN", "Node.js repository: only Python is supported so far" if "package.json" in top else "no Python tests found")
+    work = pathlib.Path(tempfile.mkdtemp(prefix="portfolio-"))
+    try:
+        shutil.copytree(repo, work, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git", "node_modules", ".venv", "venv", "__pycache__"))
+        name = "portfolio-" + uuid.uuid4().hex[:10]
+        rc, out, timed = runner(name + "-i", container_args(work, "bridge", install_command(top)), install_timeout)
+        if timed:
+            return done("BLOCKED", f"dependency install timed out after {install_timeout}s", tail=tail(out))
+        if rc != 0:
+            return done("BLOCKED", "dependency install failed", tail=tail(out))
+        rc, out, timed = runner(name + "-t", container_args(work, "none", "python -m pytest -q -p no:cacheprovider"), test_timeout)
+        counts = parse_counts(out)
+        hint = "some failures look network-related; the test run has no network" if rc == 1 and NETWORK_HINT.search(out) else ""
+        if timed:
+            return done("BLOCKED", f"tests timed out after {test_timeout}s", tail=tail(out), counts=counts)
+        status, reason = {0: ("PASS", ""), 1: ("FAIL", "some tests failed; the cause was not analysed"), 2: ("BLOCKED", "tests could not be collected (import or syntax errors)"),
+                          5: ("BLOCKED", "pytest collected no tests")}.get(rc, ("BLOCKED", f"pytest stopped with exit code {rc}"))
+        return done(status, reason, tail=tail(out), counts=counts, hint=hint)
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def run_tests(results, repos_dir, only=None, runner=docker_run, **kw):
+    """Run the container tests for every scanned repository that has tests (or just the ones named); the record goes into each result."""
+    for r in results:
+        if only and r["name"].lower() not in only:
+            continue
+        if not r.get("evidence", {}).get("tests"):
+            continue
+        r["test"] = test_repo(pathlib.Path(repos_dir) / r["name"], runner=runner, **kw)
+    return results
+
+
+def docker_ready():
+    r = subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return r.returncode == 0 and bool(r.stdout.strip())
+
+
 def scan(owner, rows, repos_dir, clone=clone, tags=tag_count):
     results = []
     for meta in rows:
@@ -147,18 +262,27 @@ def scan(owner, rows, repos_dir, clone=clone, tags=tag_count):
     return results
 
 
+def ran(r):
+    t = r.get("test")
+    if not t:
+        return "-"
+    c = t.get("counts") or {}
+    detail = f" {c.get('passed', 0)} passed" + (f", {c['failed']} failed" if c.get("failed") else "") if t["status"] in ("PASS", "FAIL") else ""
+    return f"{t['status']}{detail}" + (f": {t['reason']}" if t["status"] in ("BLOCKED", "NOT RUN") else "")
+
+
 def report(results, owner=""):
     order = {lv: i for i, lv in enumerate((*LEVELS[:3], "Could not copy", LEVELS[3]))}
     rows = sorted(results, key=lambda r: (order.get(r["level"], 9), r["name"].lower()))
     counts = {lv: sum(r["level"] == lv for r in rows) for lv in (*LEVELS, "Could not copy") if any(r["level"] == lv for r in rows)}
     out = [f"# Portfolio scan{' of ' + owner if owner else ''}", "",
            f"Scanned {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}: {len(rows)} repositories. " + "; ".join(f"{v} {k.lower()}" for k, v in counts.items()) + ".", "",
-           "Nothing was run. Tests that exist are *present, not run*; secret findings are a kind and a file, never the value. No repository is called ready for release: a person decides.", "",
-           "| Repository | Level | Lang | Tests | CI | Secrets | Last push | Concerns | Next |", "|---|---|---|---|---|---|---|---|---|"]
+           "Tests that exist are *present, not run* unless the **Tests run** column says otherwise (`python portfolio.py test`: pytest in a container, network off). BLOCKED means no verdict, never a pass. Secret findings are a kind and a file, never the value. No repository is called ready for release: a person decides.", "",
+           "| Repository | Level | Lang | Tests | CI | Tests run | Secrets | Last push | Concerns | Next |", "|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         ev, d = r.get("evidence") or {}, r.get("days_since_push")
         flags = (" (private)" if r["private"] else "") + (" (fork)" if r["fork"] else "") + (" (archived)" if r["archived"] else "")
-        out.append(f"| {r['name']}{flags} | {r['level']} | {r['language']} | {ev.get('tests', '-')} | {ev.get('ci', '-')} | {sum(x['where'] == 'code' for x in ev['secrets']) if ev else '-'} | "
+        out.append(f"| {r['name']}{flags} | {r['level']} | {r['language']} | {ev.get('tests', '-')} | {ev.get('ci', '-')} | {ran(r)} | {sum(x['where'] == 'code' for x in ev['secrets']) if ev else '-'} | "
                    f"{f'{d} d ago' if d is not None else '-'} | {'; '.join(r['concerns']) or '-'} | {r['next']} |")
     return "\n".join(out) + "\n"
 
@@ -170,8 +294,25 @@ def main(argv=None):
     sc.add_argument("--owner")
     sc.add_argument("--only", help="comma-separated repository names")
     sc.add_argument("--include-forks", action="store_true")
+    ts = sub.add_parser("test")
+    ts.add_argument("--only", help="comma-separated repository names")
+    ts.add_argument("--install-timeout", type=int, default=DEFAULT_INSTALL_TIMEOUT)
+    ts.add_argument("--test-timeout", type=int, default=DEFAULT_TEST_TIMEOUT)
     sub.add_parser("report")
     a = ap.parse_args(argv)
+    if a.cmd == "test":
+        res_file = ROOT / "results.json"
+        if not res_file.exists():
+            sys.exit("Run `python portfolio.py scan` first.")
+        if not docker_ready():
+            sys.exit("Docker is not running. Start it (for example `colima start`) and try again. Nothing was run.")
+        results = json.loads(res_file.read_text())
+        only = {x.strip().lower() for x in a.only.split(",")} if a.only else None
+        run_tests(results, ROOT / "repos", only, install_timeout=a.install_timeout, test_timeout=a.test_timeout)
+        res_file.write_text(json.dumps(results, indent=1))
+        (ROOT / "report.md").write_text(report(results))
+        print((ROOT / "report.md").read_text())
+        return
     if a.cmd == "report":
         f = ROOT / "report.md"
         print(f.read_text() if f.exists() else "No scan yet. Run: python portfolio.py scan")
