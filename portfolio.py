@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import pathlib
+import platform
 import re
 import shutil
 import subprocess
@@ -174,9 +175,10 @@ def docker_run(name, args, timeout):
 
 def container_args(work, network, command):
     """Everything the container is given. No host environment is passed on, and the only mount is the throwaway copy."""
-    return [*LIMITS, "--network", network, "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{work}:/work", "-w", "/work",
+    arch = "linux/arm64" if platform.machine().lower() in ("arm64", "aarch64") else "linux/amd64"  # native to this machine: emulated images are slow and fragile
+    return [*LIMITS, "--platform", arch, "--network", network, "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{work}:/work", "-w", "/work",
             "-e", "HOME=/tmp", "-e", "CI=1", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "PIP_DISABLE_PIP_VERSION_CHECK=1", "-e", "PIP_NO_CACHE_DIR=1",
-            "-e", "PYTHONPATH=/work/.deps:/work:/work/src", IMAGE, "sh", "-c", command]
+            "-e", "TMPDIR=/work/.tmp", "-e", "PYTHONPATH=/work/.deps:/work:/work/src", IMAGE, "sh", "-c", command]
 
 
 def install_command(files):
@@ -199,7 +201,7 @@ def parse_counts(out):
     return got
 
 
-def test_repo(repo, runner=docker_run, install_timeout=DEFAULT_INSTALL_TIMEOUT, test_timeout=DEFAULT_TEST_TIMEOUT, keep=False):
+def test_repo(repo, runner=docker_run, install_timeout=DEFAULT_INSTALL_TIMEOUT, test_timeout=DEFAULT_TEST_TIMEOUT, keep=False, workdir=None):
     """Run a Python repository's tests in a container. Returns a record; BLOCKED means no verdict, never a pass."""
     repo = pathlib.Path(repo)
     t0 = time.time()
@@ -208,9 +210,12 @@ def test_repo(repo, runner=docker_run, install_timeout=DEFAULT_INSTALL_TIMEOUT, 
     files = walk(repo)
     if not any(f.endswith(".py") and TEST_PATH.search(f) for f in files):
         return done("NOT RUN", "Node.js repository: only Python is supported so far" if "package.json" in top else "no Python tests found")
-    work = pathlib.Path(tempfile.mkdtemp(prefix="portfolio-"))
+    base = pathlib.Path(workdir or ROOT / "work")  # under the home folder: a Colima or Docker Desktop VM shares that, not the system temp folder
+    base.mkdir(parents=True, exist_ok=True)
+    work = pathlib.Path(tempfile.mkdtemp(prefix="portfolio-", dir=base))
     try:
         shutil.copytree(repo, work, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git", "node_modules", ".venv", "venv", "__pycache__"))
+        (work / ".tmp").mkdir()  # pip downloads here (disk-backed), not into the small /tmp memory file system
         name = "portfolio-" + uuid.uuid4().hex[:10]
         rc, out, timed = runner(name + "-i", container_args(work, "bridge", install_command(top)), install_timeout)
         if timed:

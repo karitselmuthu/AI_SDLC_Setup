@@ -2,11 +2,18 @@
 file and never as its value, a repository is never called ready, and a failed clone is reported instead of skipped."""
 import json
 import pathlib
+
+import pytest
 from datetime import datetime, timezone
 
 import portfolio as P
 
 NOW = datetime(2026, 12, 5, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def isolated_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "ROOT", tmp_path / "pf")  # working copies go under the test's own folder, never the real portfolio/
 KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # shaped like an AWS key, built here so no real credential is in the repository
 
 
@@ -123,7 +130,7 @@ def test_the_container_is_locked_down_and_gets_only_a_copy_of_the_repository(tmp
     assert len(mounts) == 1 and not mounts[0].startswith(str(repo)) and mounts[0].endswith(":/work")  # a throwaway copy, never the clone itself
     assert "docker.sock" not in joined and "--privileged" not in joined
     envs = [args[i + 1].split("=")[0] for i, a in enumerate(args) if a == "-e"]
-    assert set(envs) <= {"HOME", "CI", "PYTHONDONTWRITEBYTECODE", "PIP_DISABLE_PIP_VERSION_CHECK", "PIP_NO_CACHE_DIR", "PYTHONPATH"}  # no host environment is passed on
+    assert set(envs) <= {"HOME", "CI", "PYTHONDONTWRITEBYTECODE", "PIP_DISABLE_PIP_VERSION_CHECK", "PIP_NO_CACHE_DIR", "PYTHONPATH", "TMPDIR"}  # no host environment is passed on
 
 
 def test_the_copy_leaves_out_git_and_is_removed_afterwards(tmp_path):
@@ -173,3 +180,15 @@ def test_run_tests_touches_only_repositories_with_tests_and_the_report_shows_the
     assert results[0]["test"]["status"] == "FAIL" and "test" not in results[1]
     md = P.report(results)
     assert "FAIL 1 passed, 1 failed" in md and "| - |" in md
+
+
+def test_the_working_copy_is_made_under_the_portfolio_folder_and_the_image_matches_the_machine(tmp_path):
+    seen = {}
+
+    def run(name, args, timeout):
+        seen["mount"] = [args[i + 1] for i, a in enumerate(args) if a == "-v"][0].split(":")[0]
+        seen["platform"] = args[args.index("--platform") + 1]
+        return (0, PYTEST_OK, False)
+
+    P.test_repo(pyrepo(tmp_path), runner=run)
+    assert seen["mount"].startswith(str(P.ROOT / "work")) and seen["platform"] in ("linux/arm64", "linux/amd64")
