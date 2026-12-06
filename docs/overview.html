@@ -111,6 +111,9 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <li><b>Project page:</b> a sticky "Needs you" badge that jumps to the approval card; a strip of seven stage circles; each stage is a collapsible row with its steps, its human checkpoint and its description. The approval card shows the document, then Approve, the feedback box and Send back, with the note that the approval is written to the ledger with the file's hash.</li>
 <li><b>Sidebar:</b> a status dot per project (amber needs you, blue running, green complete), full name on hover, and a search box once there are more than eight projects.</li>
 <li><b>Hide project</b> takes a project off the lists (with Show hidden and Unhide to bring it back; its waiting decisions still show in the inbox). Work Intake and SRE can be marked as not needed for a project and are then left out of its totals and of Run everything. The first stage used to be called Triage and is now Work Intake.</li>
+<li><b>Choosing what to run.</b> Each project has a <b>Full run / Choose agents</b> switch with a checkbox per agent, stored with the project. Agents left out show as not required and drop out of the totals. Under it an <b>inputs panel</b> lists what each chosen agent needs: provided, missing, optional, or supplied by an earlier chosen agent. Documents can be added right there. Run stays disabled until every required input of the agent that would start now is present, and the note lists all that are missing at once. Each stage also has <b>Run only this agent</b> (not SRE), which checks only that agent's inputs and leaves the stored choice alone. The inputs of each agent are kept in one table in the code, so the panel, the check before a run and the documentation cannot drift apart.</li>
+<li><b>Starting points.</b> The new-project form asks what you already have: everything, only a repository (use-case audit and QA), a ticket and a repository (Coder, QA, Review), or only documents (Work Intake, Architect). It only sets the stored choice of agents.</li>
+<li><b>QA without a ticket.</b> QA has an optional step 0, the <b>use-case audit</b>: a model lists the use cases a repository claims or implements, citing README lines, code symbols and tests; code checks every citation against the files and computes each status, so a use case cannot be reported as implemented or tested without evidence. Once that audit is approved, QA's scope step can use it in place of a ticket: one row per use case, each with an open question and a recorded assumption, nothing invented. An optional project setting runs QA's check commands in a locked-down container (see section 8).</li>
 <li>Notices appear in the corner of the page, not as pop-up boxes, and the Skip step asks for a name and a reason in a form on the page. Dark mode follows the system setting.</li>
 <li>Limits of the redesign: it has been checked on a wide desktop browser only, not on a phone, and the search box and dark mode were not exercised.</li>
 <li>Approve or send back each draft, record the human handoff decision, add documents, set the repository and the ticket.</li>
@@ -121,22 +124,34 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <li><b>Who answered:</b> each answer is recorded as coming from the page or from the operator (a separate token), so an assistant's answers are no longer indistinguishable from the user's.</li>
 <li><b>Rework:</b> one button sends open QA defects and undecided Review findings to the Coder as <code>inputs/rework.md</code>, at most 3 rounds.</li>
 <li>Per-agent model choice with <code>SDLC_MODEL_&lt;AGENT&gt;</code> (hyphens become underscores: <code>SDLC_MODEL_CODER_EDIT</code>), for example Haiku for Architect, QA and Review and Sonnet for Coder. Every call records its model and a prompt hash.</li>
-<li>Model usage (calls, tokens, USD) is shown per agent and per step. Coder's editing and test-writing calls are about half of all spend.</li>
+<li>Model usage (calls, tokens in and out, USD, seconds) is recorded for every model call and shown per agent and per step, however the run was started: a full run, a chosen set of agents or Run only this agent all go through the same recording. The project's total is in the usage card's heading. Coder's editing and test-writing calls are about half of all spend. Limits: the USD figure is the <code>claude</code> CLI's own estimate, there is no figure for one run on its own (read it from the step rows), and there is no estimate before a run starts.</li>
 </ul>
 
-<h2>8. What has actually been run</h2>
+<h2>8. Checking a whole GitHub account</h2>
+<p><code>python portfolio.py scan</code> looks at every repository of an account (the list comes from <code>gh</code>) without running anything of theirs and without a model: it copies each repository shallowly and applies fixed rules. Each repository gets a level (Tests and CI present, Tests present with no CI, No tests found, No code), its concerns (no README, no licence, no lock file, no CI, stale, secret-shaped strings reported as a kind and a file, never the value) and one next action. No repository is ever called ready for release: a person decides. The report is <code>portfolio/report.md</code>, and <code>portfolio/</code> is not pushed to GitHub.</p>
+<p><code>python portfolio.py test [--only a,b]</code> runs each Python repository's tests in a locked-down Docker container: the repository is copied without its <code>.git</code>, dependencies are installed with the network on, then <code>pytest</code> runs with the network off. The container gets no host environment variables, no Docker socket and no mount except that copy, runs as a non-root user with all capabilities dropped and a read-only root, and has memory, CPU and process limits. The result is PASS, FAIL (the cause is not analysed), BLOCKED (install failed, tests could not be imported, nothing collected, or a timeout: never counted as a pass) or NOT RUN (not a Python repository).</p>
+<table>
+<tr><th>Repository (first real runs)</th><th>Result</th></tr>
+<tr><td>todo-app</td><td>PASS, 25 tests</td></tr>
+<tr><td>investment_calculator</td><td>PASS, 13 tests (2 skipped)</td></tr>
+<tr><td>Enterprise_Ticket_Transfomer</td><td>BLOCKED: the install took 11 minutes, then the tests could not be imported because its requirements do not list a package the current test client needs. A real finding about the repository, not a failure of its logic.</td></tr>
+</table>
+<p class="small">The first attempts exposed three bugs in the runner (an empty mount because the Colima virtual machine cannot see the system temp folder, pip running out of space in the container's small temp area, and an emulated image); all were fixed and tested. The full batch over all repositories with tests has not been run: heavy machine-learning dependencies can take many minutes and several gigabytes each.</p>
+
+<h2>9. What has actually been run</h2>
 <table>
 <tr><th>Project</th><th>Result</th><th>Cost</th></tr>
 <tr><td><b>SDLC RAG</b>: a local retrieval-augmented question-answering app over text, Markdown and PDF files</td><td>All stages through Release. Released as <b>0.1.0</b> (<code>main</code> at <code>eb53a82</code>, tag <code>v0.1.0</code>). QA found and the team fixed three defects before release.</td><td>about USD 47 over 107 model minutes</td></tr>
 <tr><td><b>SDLC RAG Web UI</b>: a local ask-only web page for that app</td><td>Architect, Coder, QA, Review and Release. Released as <b>0.2.0</b> (<code>main</code> at <code>5cea4cf</code>, tag <code>v0.2.0</code>). Two High review findings waived until 2027-01-02.</td><td>about USD 28 over 86 calls</td></tr>
+<tr><td><b>Trial todo-app</b>: the QA agent on a bare repository with no ticket (a small FastAPI app)</td><td>Use-case audit (8 use cases, 7 implemented and tested, 1 code only), then scope, risk plan, test approach and test cases, all built from the audit alone and accepted by the code's checks. The audit also surfaced real questions: an empty title is accepted although the design forbids it, an explicit null title on update may be stored, and the spec says "persistence layer" while the code is in memory. The later QA steps (automate to recommend) were not run. All approvals were given through the operator token, marked as such.</td><td>about USD 0.11 over 8 calls (Haiku)</td></tr>
 <tr><td><b>SDLC RAG lean fix</b></td><td>The lean-call fix was merged and tagged <b>0.2.1</b> locally (that repository has no remote, and there is no release-manager sign-off on it).</td><td>n/a</td></tr>
 </table>
 <p class="small">The web UI run also showed a real saving: the app's own Claude call was loading about 43,000 tokens per question; a fix on a separate branch cut that to about 3,000 and a typical answer to about 3 seconds.</p>
 
-<h2>9. Tests</h2>
-<p>The orchestrator has an automated suite of 610 tests. All of them use a fake model call, so running them costs nothing. The suite covers the step rules, the approval ledger, the audit log and its chain, staleness, rework, Run everything, the web page and API, and the parallel and re-check logic. <code>docs/ARCHITECTURE.md</code> maps each acceptance check to the test that proves it.</p>
+<h2>10. Tests</h2>
+<p>The orchestrator has an automated suite of 639 tests. All of them use a fake model call, so running them costs nothing. The suite covers the step rules, the approval ledger, the audit log and its chain, staleness, rework, Run everything, the web page and API, the choice of agents and their inputs, the use-case audit, the portfolio scan and the container runner (with a stand-in for Docker), and the parallel and re-check logic. <code>docs/ARCHITECTURE.md</code> maps each acceptance check to the test that proves it.</p>
 
-<h2>10. Known limits and open items</h2>
+<h2>11. Known limits and open items</h2>
 <div class="callout warn"><b>Delegated approvals are not independent sign-offs.</b> In both runs the operator (an AI assistant) answered most approval prompts on the user's behalf. Only the human decisions the rules reserve for a person (the Coder handoff, the disposition waivers, the promotion) came from the user. The page now records whether an answer came from the page or the operator, but the approvals ledger itself still has no "delegated" marker, and the runs above predate it.</div>
 <ul>
 <li>Agents need the <code>claude</code> CLI and make real model calls, which cost money. Output is a draft and must be reviewed.</li>
@@ -147,14 +162,17 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <li>Release has not been used against a real deployment target; AWS Lambda command generation was tested with a fake CLI only.</li>
 <li>Built since the first version: an approvals inbox, a spend limit per project (checked between steps, so a single call can overshoot), step locks, the audit log, and Run everything. Not built: a cap inside a single call, and running different agents at the same time except QA and Review.</li>
 <li>Coder cost is the largest single item. Cheaper models for Architect, QA and Review are realistic but their quality is not yet compared with stronger ones. Only models the <code>claude</code> CLI can reach are usable, including through an Anthropic-compatible gateway.</li>
+<li>The container test run needs a Docker engine (Colima or Docker Desktop) and supports Python repositories and pytest only. QA's execute step can use it too, but that path was run for real on one repository only.</li>
+<li>QA on a use-case audit has been run through test cases on one small repository; its later steps are untested on audits, and a first draft is sometimes sent back once by the code's checks (an extra model call).</li>
 <li>Local commits exist that are not pushed; push only happens when the user says so.</li>
 </ul>
 
-<h2>11. Repository layout</h2>
+<h2>12. Repository layout</h2>
 <table>
 <tr><td style="width:24%"><code>triage/ architect/ coder/ review/ qa/ release/ sre/</code></td><td>One folder per agent with its <code>agent.py</code>; prompt templates live in <code>docs/&lt;agent&gt;/</code></td></tr>
 <tr><td><code>core.py</code></td><td>Shared plumbing: run one agent through the CLI, tool limits, usage log, injection scan, approval prompt</td></tr>
 <tr><td><code>web/</code></td><td><code>app.py</code> (server and run manager) and <code>index.html</code> (the page)</td></tr>
+<tr><td><code>portfolio.py</code></td><td>Portfolio scan of a GitHub account and the container test runner (<code>portfolio/</code> holds its clones and reports, not pushed)</td></tr>
 <tr><td><code>skipplan.py</code>, <code>tokens.py</code></td><td>Skip suggestions; token and cost measurement</td></tr>
 <tr><td><code>audit.py</code>, <code>chain.py</code>, <code>gates.py</code></td><td>Hash-chained audit log; code fingerprint for staleness; generated approval-gate table</td></tr>
 <tr><td><code>docs/</code></td><td>Prompt templates, <code>ARCHITECTURE.md</code> (views and acceptance-check map), <code>GATES.md</code></td></tr>
@@ -162,11 +180,11 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <tr><td><code>projects/</code></td><td>Per-project workspaces (not pushed to GitHub)</td></tr>
 </table>
 
-<h2>12. Quick start</h2>
+<h2>13. Quick start</h2>
 <p>Requirements: Python 3.8+, the <code>claude</code> CLI installed and logged in, and <code>pytest</code> for the tests.</p>
 <ul>
 <li><code>git clone https://github.com/karitselmuthu/AI_SDLC_Setup.git &amp;&amp; cd AI_SDLC_Setup</code></li>
-<li><code>pip install pytest &amp;&amp; pytest -q</code> (610 tests, free: fake model calls)</li>
+<li><code>pip install pytest &amp;&amp; pytest -q</code> (639 tests, free: fake model calls)</li>
 <li><code>python3 web/app.py --port 8765</code>, then open <code>http://127.0.0.1:8765/</code></li>
 <li>To control cost, set for example <code>SDLC_MODEL_ARCHITECT=haiku SDLC_MODEL_CODER=sonnet SDLC_MODEL_QA=haiku SDLC_MODEL_REVIEW=haiku</code> before starting the page.</li>
 </ul>
