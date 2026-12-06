@@ -114,7 +114,7 @@ def safe_name(name):
 
 
 PRESETS = {"full": ("Full run: every stage", None),
-           "repo": ("I only have a repository: use-case audit, QA and Review", ["qa", "review"]),
+           "repo": ("I only have a repository: use-case audit and QA", ["qa"]),
            "ticket": ("I have a ticket and a repository: Coder, QA and Review", ["coder", "qa", "review"]),
            "docs": ("I only have documents: Work Intake and Architect", ["triage", "architect"])}
 

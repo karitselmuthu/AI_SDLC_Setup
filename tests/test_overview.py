@@ -151,8 +151,8 @@ def test_a_starting_point_sets_which_agents_the_project_runs(web):
     mk = lambda preset: web("POST", "/api/projects", dict(name="P", description="A project with a preset.", preset=preset))
     assert mk("full")[1]["run_agents"] is None
     pid = mk("repo")[1]["id"]
-    assert web("GET", f"/api/projects/{pid}")[1]["project"]["run_agents"] == ["qa", "review"]
-    assert [a["agent"] for a in _inputs(web, pid)["agents"]] == ["qa", "review"]
+    assert web("GET", f"/api/projects/{pid}")[1]["project"]["run_agents"] == ["qa"]
+    assert [a["agent"] for a in _inputs(web, pid)["agents"]] == ["qa"]
     assert mk("nope")[0] == 400
 
 
