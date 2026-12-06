@@ -131,3 +131,17 @@ def test_an_input_an_earlier_chosen_agent_supplies_is_not_called_missing(web):
     web("POST", f"/api/projects/{pid}/settings", dict(run_agents=["coder", "qa"]))
     qa = {i["key"]: i for a in _inputs(web, pid)["agents"] if a["agent"] == "qa" for i in a["inputs"]}
     assert qa["change"]["status"] == "supplied by Coding Agent in this run"
+
+
+def test_running_one_agent_checks_only_that_agents_inputs_and_leaves_the_stored_choice_alone(web, monkeypatch):
+    pid = new(web)
+    seen = {}
+    monkeypatch.setattr(app.MANAGER, "advance", lambda p: seen.setdefault("only", app.MANAGER.only.get(p)) and "")  # never start a real step
+    web("POST", f"/api/projects/{pid}/settings", dict(run_agents=["qa", "review"]))
+    code, body = web("POST", f"/api/projects/{pid}/run-everything", dict(agents=["release"]))
+    assert code == 400 and "release request" in body["error"].lower() and "ticket" not in body["error"].lower() and not seen
+    assert web("GET", f"/api/projects/{pid}")[1]["project"]["run_agents"] == ["qa", "review"]
+    web("POST", f"/api/projects/{pid}/docs", dict(name="rel.md", kind="release", text="Release request."))
+    web("POST", f"/api/projects/{pid}/settings", dict(repo=str(app.ROOT)))
+    assert web("POST", f"/api/projects/{pid}/run-everything", dict(agents=["release"]))[0] == 200
+    assert seen["only"] == ["release"]
