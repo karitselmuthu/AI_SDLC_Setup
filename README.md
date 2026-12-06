@@ -191,6 +191,16 @@ no verdict, never counted as a pass) or `NOT RUN` (not a Python repository). Out
 machine-learning dependencies can make the install slow or too big (that shows as BLOCKED), and tests that need a network, credentials or a service fail here by design. A PASS means the tests passed in this container, not that
 the repository is ready for release.
 
+### Repeated mistakes and resets (corrections log)
+
+A model that has made a mistake and is asked to fix it in the same conversation tends to defend its draft and repeat it, and a fresh conversation forgets what a person already told it. For the seven agents that draft documents with a model (Work Intake, Architect, Coder, QA, Review, Release, SRE):
+
+- **Fresh-conversation repair.** The one automatic repair after a failed check (and any redraft after a person sends a draft back) starts a **new** conversation. It gets the task, the earlier corrections, the failing draft and exactly what the checks found, never the model's earlier reasoning. Optionally set `SDLC_RETRY_MODEL` (or `SDLC_RETRY_MODEL_<AGENT>`) to use a stronger model for that retry only.
+- **Corrections log.** Each time a person sends a draft back, or a check rejects one, the reason is appended to `corrections.jsonl` in the project folder. The last six for that agent and step are shown to **every** later run of the step, fresh or not, as facts about earlier drafts, so a reset no longer loses them.
+- **Repeated-failure stop.** If the same check failure (compared ignoring numbers and ids) has already been recorded twice on a step, no further automatic repair is tried: the log prints `REPEATED FAILURE`, and the draft goes to a person with the failing check named.
+
+Not covered: the Coder's implementation edits and QA's test-writing loop (those use a different loop and still continue one conversation), and nothing yet measures whether first drafts now pass more often. One real check confirmed that the CLI keeps a continued conversation and starts an independent one when asked.
+
 ### Audit log
 
 Everything that matters is appended to one log, `audit.jsonl` (in `SDLC_WORKSPACE`, so `projects/<id>/audit.jsonl` for the web page; git-ignored): model calls

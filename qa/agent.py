@@ -354,22 +354,22 @@ def run_step(name, files, repo=None):
     if name == "explore" and repo:
         extra += "\n\nFiles changed on this branch (from git, ground truth): " + (C.git(repo, "diff", "--name-only", "HEAD")[1] or "none uncommitted; see git log")
     head = (PROMPTS / "_rules.md").read_text() + "\n\n" + (PROMPTS / template).read_text() + extra
-    note = ""
+    note, previous = "", ""
     while True:
-        text = C.need_document(name, ask("qa", head + note))
+        text = C.need_document(name, core.draft(ask, "qa", name, head, note, previous))
         gaps = [CHECKS[name](briefs, text, repo, ticket) if name in NEEDS_TICKET else CHECKS[name](briefs, text, repo),
                 false_approval(None, text), "Remove any release approval or release decision wording; only a person decides. " if RELEASE_CLAIM.search(text) else ""]
         if flags and "Source-document anomalies" not in text:
             gaps.append("Add a '## Source-document anomalies' section (file, quote, ignored). Reply with the complete updated document.")
         if gap := "\n".join(filter(None, gaps)):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))
-            text = C.need_document(name, ask("qa", gap))
+            text = C.need_document(name, core.repair(ask, "qa", name, head, note, text, gap))
         if name == "usecases":
             text = text.rstrip() + "\n" + usecase_summary(text, repo)
         out.write_text(text)
         if C.signoff(briefs, name, out, reviewers):
             break
-        note = "\n\nHuman feedback: " + input("feedback> ")
+        note, previous = core.feedback("qa", name, input("feedback> ")), text
     print("wrote:", out)
 
 

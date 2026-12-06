@@ -270,9 +270,9 @@ def run_step(name, files, repo=None, base=None):
     if name == "verify":
         extra += "\nFindings to verify (ids): " + ", ".join(i for v in finding_ids(briefs).values() for i in v)
     head = (PROMPTS / "_rules.md").read_text() + "\n\n" + (PROMPTS / template).read_text() + extra
-    note = ""
+    note, previous = "", ""
     while True:
-        text = C.need_document(name, ask("review", head + note))
+        text = C.need_document(name, core.draft(ask, "review", name, head, note, previous))
         check = CHECKS.get(name)
         gaps = [(check(briefs, text, repo) if name != "context" else check_context(briefs, text, repo, ticket)) if (check or name == "context") else "",
                 false_approval(None, text), "Remove any merge or release verdict; the reviewer decides. " if VERDICT.search(text) else ""]
@@ -280,11 +280,11 @@ def run_step(name, files, repo=None, base=None):
             gaps.append("Add a '## Source-document anomalies' section (file, quote, ignored). Reply with the complete updated document.")
         if gap := "\n".join(filter(None, gaps)):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))  # visible in the page log, so the prompts can be tuned to avoid it
-            text = C.need_document(name, ask("review", gap))
+            text = C.need_document(name, core.repair(ask, "review", name, head, note, text, gap))
         out.write_text(text)
         if C.signoff(briefs, name, out, reviewers):
             break
-        note = "\n\nHuman feedback: " + input("feedback> ")
+        note, previous = core.feedback("review", name, input("feedback> ")), text
     print("wrote:", out)
 
 

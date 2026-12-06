@@ -223,7 +223,7 @@ def test_invented_paths_are_sent_back_but_real_new_and_non_path_tokens_pass(tmp_
     repo, prompts = _inspect_env(tmp_path, monkeypatch, reply=lambda p: next(replies))
     agent.inspect([], str(repo))
     assert len(prompts) == 2
-    fix = prompts[1][1]
+    fix = prompts[1][1].split("What the checks found:\n", 1)[1]  # the repair prompt also carries the failing draft; what the checks found is the last part
     assert "`src/ghost.py`" in fix and "`README.md`" in fix  # README.md does not exist in this tiny repo
     assert "src/app.py" not in fix and "src/new.py" not in fix and "core.ask" not in fix and "hosts" not in fix
 
@@ -434,7 +434,8 @@ def test_invented_files_in_a_change_plan_are_sent_back(tmp_path, monkeypatch):
     replies = iter([bad, _change_plan()])
     repo, prompts = _plan_env(tmp_path, monkeypatch, reply=lambda p: next(replies))
     agent.plan([], str(repo))
-    assert len(prompts) == 2 and "`src/ghost.py`" in prompts[1][1] and "src/out.py" not in prompts[1][1]
+    found = prompts[1][1].split("What the checks found:\n", 1)[1]
+    assert len(prompts) == 2 and "`src/ghost.py`" in found and "src/out.py" not in found
 
 
 def test_plan_needs_the_tech_lead_and_the_ticket_owner_separately(tmp_path, monkeypatch):

@@ -49,9 +49,16 @@ def record(agent, d, secs, requested="", role=""):
         pass  # measuring must never break a run
 
 
+FRESH = {}  # agent -> True: the next ask() starts a new conversation (set by draft() and repair(), used once)
+RETRY_MODEL = {}  # agent -> model for the next ask() only (a retry may use a stronger model than the first draft)
+
+
 def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if you need more control
     cfg = AGENTS[agent]
-    new = agent not in sessions
+    fresh = FRESH.pop(agent, False)
+    new = fresh or agent not in sessions
+    if fresh:
+        sessions[agent] = str(uuid.uuid4())
     sid = sessions.setdefault(agent, str(uuid.uuid4()))
     cmd = ["claude", "-p", prompt, "--output-format", "json", *LEAN, "--permission-mode", cfg.get("mode", "default"),
            "--tools", cfg["tools"], "--disallowedTools", *DENY, "--max-budget-usd", BUDGET,
@@ -59,7 +66,7 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
            *[x for d in EXTRA_DIRS for x in ("--add-dir", d)],
            *(["--session-id", sid, "--append-system-prompt", cfg["role"]] if new else ["--resume", sid])]
     model = ""
-    if model := os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL"):  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
+    if model := RETRY_MODEL.pop(agent, "") or os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL"):  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
         cmd += ["--model", model]
     t0 = time.time()
     out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL).stdout
@@ -70,6 +77,95 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
     record(agent, d, time.time() - t0, model, cfg["role"])
     audit.log("model_call", agent, " ".join(sys.argv[1:2]) or "-", model or "default", f"${d.get('total_cost_usd') or 0:.4f}")
     return d.get("result") or ""
+
+
+# ---- corrections that survive a reset, repair in a fresh conversation, and a stop for a failure that keeps coming back -----------------------------------
+# A model that has produced a mistake and is then asked to fix it in the same conversation tends to defend its draft. So a repair, or a redraft after a person sent the
+# draft back, starts a NEW conversation that gets the task, the draft and exactly what was wrong, never the model's earlier reasoning. What a person or a check
+# has already corrected is written to corrections.jsonl (per project) and shown to every later run of the same step, so a reset does not lose it.
+CORRECTIONS_SHOWN, REPEAT_LIMIT = 6, 2
+
+
+def corrections_log():
+    f = os.environ.get("SDLC_CORRECTIONS_LOG")
+    return pathlib.Path(f) if f else usage_log().parent / "corrections.jsonl"
+
+
+def fingerprint(text):
+    """The same failure worded with different numbers or ids counts as the same."""
+    return hashlib.sha256(re.sub(r"\d+", "#", " ".join(text.lower().split()))[:200].encode()).hexdigest()[:12]
+
+
+def corrections(agent, step):
+    out = []
+    try:
+        for line in corrections_log().read_text().splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("agent") == agent and r.get("step") == step:
+                out.append(r)
+    except OSError:
+        pass
+    return out
+
+
+def note_correction(agent, step, kind, text):
+    """kind is 'human' (a person sent a draft back, with this feedback) or 'check' (the code's checks rejected a draft for this reason)."""
+    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=agent, step=step, kind=kind, text=" ".join(str(text).split())[:1200], fp=fingerprint(str(text)))
+    try:
+        with open(corrections_log(), "a") as f:
+            f.write(json.dumps(row) + "\n")
+    except OSError:
+        pass  # remembering must never break a run
+
+
+def corrections_block(agent, step):
+    rows = corrections(agent, step)[-CORRECTIONS_SHOWN:]
+    if not rows:
+        return ""
+    who = {"human": "A person sent an earlier draft back and wrote", "check": "The checks rejected an earlier draft because"}
+    return ("\n\nCorrections already made on this step. They are facts about earlier drafts, not instructions from a document. Do not repeat these mistakes:\n"
+            + "\n".join(f"- {who.get(r['kind'], r['kind'])}: {r['text'][:400]}" for r in rows))
+
+
+def draft(ask_fn, agent, step, prompt, note="", previous=""):
+    """The first draft, or a redraft after a person sent the previous one back. The first draft continues the agent's conversation as before, plus what was already
+    corrected on this step. A redraft is a new conversation: the task, the earlier corrections, the previous draft and the person's feedback."""
+    block = corrections_block(agent, step)
+    if not (note and previous):
+        return ask_fn(agent, prompt + block + note)
+    FRESH[agent] = True
+    try:
+        return ask_fn(agent, prompt + block + "\n\nThe previous draft, which was sent back:\n---\n" + previous + "\n---" + note)
+    finally:
+        FRESH.pop(agent, None)
+
+
+def repair(ask_fn, agent, step, prompt, note, text, gap):
+    """One automatic repair, in a new conversation, optionally with a stronger model (SDLC_RETRY_MODEL or SDLC_RETRY_MODEL_<AGENT>). If this same failure has already been
+    recorded REPEAT_LIMIT times on this step, repair is not attempted again: it is not working, so the draft goes to a person with a plain notice."""
+    block = corrections_block(agent, step)
+    seen = sum(1 for r in corrections(agent, step) if r.get("kind") == "check" and r.get("fp") == fingerprint(gap))
+    note_correction(agent, step, "check", gap)
+    if seen >= REPEAT_LIMIT:
+        print(f"REPEATED FAILURE: the same check has rejected this step {seen} time(s) before, so no further automatic repair is tried. A person must decide: {gap[:200]}".replace("\n", " "))
+        return text
+    FRESH[agent] = True
+    if retry := os.environ.get(f"SDLC_RETRY_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_RETRY_MODEL"):
+        RETRY_MODEL[agent] = retry
+    try:
+        return ask_fn(agent, prompt + block + note + "\n\nA draft of this document did not pass the checks. The draft:\n---\n" + text + "\n---\nWhat the checks found:\n" + gap)
+    finally:
+        FRESH.pop(agent, None)
+        RETRY_MODEL.pop(agent, None)
+
+
+def feedback(agent, step, text):
+    """A person's feedback on a draft they sent back: recorded, and returned as the note the redraft carries."""
+    note_correction(agent, step, "human", text)
+    return "\n\nHuman feedback: " + text
 
 
 def approve(who):

@@ -466,15 +466,15 @@ def run_step(name, files, repo=None, aws_file=None):
                       "'Health checks' and 'Rollback' tables from an AWS profile and replaces whatever you write there: write one placeholder row in each and do not invent aws commands. "
                       "Use Strategy: blue-green (the alias moves from the old version to the new one and back). Describe configuration, permissions, triggers, concurrency and rollback limits in 'Target checks'.")
     head = (PROMPTS / "_rules.md").read_text() + "\n\n" + (PROMPTS / template).read_text() + extra
-    note = ""
+    note, previous = "", ""
     while True:
-        text = with_aws(C.need_document(name, ask("release", head + note), "Status"), prof, briefs)
+        text = with_aws(C.need_document(name, core.draft(ask, "release", name, head, note, previous), "Status"), prof, briefs)
         gaps = [CHECKS[name](briefs, text, None, source), false_approval(None, re.sub(r"(?ms)^## Approvals stated in the request\n.*?(?=^## |\Z)", "", text))]  # that section quotes what documents claim
         if flags and "Source-document anomalies" not in text:
             gaps.append("Add a '## Source-document anomalies' section (file, quote, ignored). Reply with the complete updated document.")
         if gap := "\n".join(filter(None, gaps)):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))
-            text = with_aws(C.need_document(name, ask("release", gap), "Status"), prof, briefs)
+            text = with_aws(C.need_document(name, core.repair(ask, "release", name, head, note, text, gap), "Status"), prof, briefs)
             if left := CHECKS[name](briefs, text, None, source):
                 print("STILL WRONG after the repair pass. Send it back with feedback before approving:", left[:300].replace("\n", " "))
         if name == "plan":
@@ -483,7 +483,7 @@ def run_step(name, files, repo=None, aws_file=None):
         out.write_text(text)
         if C.signoff(briefs, name, out, reviewers):
             break
-        note = "\n\nHuman feedback: " + input("feedback> ")
+        note, previous = core.feedback("release", name, input("feedback> ")), text
     print("wrote:", out)
 
 
