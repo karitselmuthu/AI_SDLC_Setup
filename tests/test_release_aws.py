@@ -97,7 +97,7 @@ def test_the_commands_check_the_account_first_name_the_region_and_use_no_backtic
     assert [x for _, x in c["promotion"] if "update-function-code" in x][0].endswith("--zip-file fileb://dist/app.zip --region eu-west-1")
     assert "release 1.4.2 abcdef012345" in [x for _, x in c["promotion"] if "publish-version" in x][0]
     assert "--name previous" in c["rollback"][0][1] and "--name live" in c["rollback"][0][1]
-    assert [h[0] for h in c["health"]] == ["alias points at the newest version", "last code update succeeded", "CloudWatch alarm is OK", "smoke invocation returns 200"]
+    assert [h[0] for h in c["health"]] == ["alias points at the new or the previous version", "last code update succeeded", "CloudWatch alarm is OK", "smoke invocation returns 200"]
     s3 = AWS.commands({**PROFILE, "package": dict(s3_bucket="my-builds", s3_key="orders/app.zip")})
     assert "--s3-bucket my-builds --s3-key orders/app.zip" in s3["promotion"][2][1]
     lean = AWS.commands({k: v for k, v in PROFILE.items() if k not in ("alarm", "smoke_payload")})
@@ -191,3 +191,12 @@ def test_the_account_guard_comes_from_the_approved_plan_not_from_a_profile_file_
     (aws["briefs"] / "aws-profile.json").write_text(json.dumps({**PROFILE, "account_id": "999999999999"}))
     run("promote", str(aws["repo"]))  # the plan, approved with 123456789012, is what decides
     assert "**PROMOTED.**" in text(aws, "deployment-log.md")
+
+
+def test_a_correct_rollback_is_confirmed_as_recovered_not_reported_as_incomplete(aws):
+    staged(aws)
+    run("promote", str(aws["repo"]))
+    run("monitor", str(aws["repo"]))
+    run("rollback", True, str(aws["repo"]))  # manual order: the live alias goes back to the previous version
+    t = text(aws, "recovery-record.md")
+    assert "**RECOVERED.**" in t and "STILL FAILING" not in t

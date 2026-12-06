@@ -210,3 +210,35 @@ def test_a_step_started_inside_run_everything_keeps_the_runs_start_and_a_new_run
 def test_the_page_has_the_per_agent_cost_table_for_the_selected_agents(web):
     page = open(app.ROOT / "web" / "index.html").read()
     assert 'id="selCost"' in page and "function drawSelCost" in page and "Tokens in" in page.split("function drawSelCost")[1][:900]
+
+
+def test_the_release_preview_runs_the_agents_dry_run_in_the_project_workspace_and_needs_a_repository(web, monkeypatch, tmp_path):
+    pid = new(web)
+    code, body = web("POST", f"/api/projects/{pid}/release-preview", {})
+    assert code == 400 and "repository" in body["error"].lower()
+    q = app.load(pid)
+    q["repo"] = str(tmp_path)  # set directly: the settings call only accepts a real git repository
+    app.save(pid, q)
+    seen = {}
+
+    def fake(cmd, **kw):
+        seen.update(cmd=cmd, env=kw["env"], cwd=kw["cwd"])
+        return type("R", (), dict(returncode=0, stdout="DRY RUN: nothing was run, authorized or recorded.\n", stderr=""))()
+
+    monkeypatch.setattr(app.subprocess, "run", fake)
+    code, body = web("POST", f"/api/projects/{pid}/release-preview", {})
+    assert code == 200 and body["ok"] and "DRY RUN" in body["text"]
+    assert seen["cmd"][-4:] == ["promote", "--dry-run", "--repo", str(tmp_path)]
+    assert seen["env"]["SDLC_WORKSPACE"] == str(app.pdir(pid))
+
+
+def test_a_deployment_profile_document_is_accepted_and_passed_to_the_plan_step(web, tmp_path):
+    pid = new(web)
+    assert web("POST", f"/api/projects/{pid}/docs", dict(name="profile.json", kind="profile", text='{"service": "docker"}'))[0] == 200
+    p = app.load(pid)
+    p["repo"] = str(tmp_path)
+    args = app.step_args_rest(p, "release", "plan", app.pdir(pid), [], [])
+    assert "--profile" in args and args[args.index("--profile") + 1].endswith("profile.json")
+    web("POST", f"/api/projects/{pid}/settings", dict(run_agents=["release"]))
+    rel = {i["key"]: i for a in web("GET", f"/api/projects/{pid}")[1]["inputs"]["agents"] if a["agent"] == "release" for i in a["inputs"]}
+    assert rel["aws"]["status"] == "provided"  # a deployment profile counts as the optional profile input

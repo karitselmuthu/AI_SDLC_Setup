@@ -85,7 +85,9 @@ def commands(p, version="", commit=""):
                                                                                          + _cli(p, "update-alias", f"--function-name {f}", f"--name {pa}", f"--function-version {live}") + "; fi"),
         ("Move the live alias to the new version", _cli(p, "update-alias", f"--function-name {f}", f"--name {a}", f"--function-version {newest}")),
     ]
-    health = [("alias points at the newest version", f'test "{_val(p, "get-alias", f"--function-name {f}", f"--name {a}", query="FunctionVersion")}" = "{newest}"', "exit 0", "1", "2"),
+    now = _val(p, "get-alias", f"--function-name {f}", f"--name {a}", query="FunctionVersion")
+    # a health check must hold before AND after a rollback (rollback re-runs them to confirm recovery), so the live alias may be on the new or on the previous version
+    health = [("alias points at the new or the previous version", f'test "{now}" = "{newest}" -o "{now}" = "{prev}"', "exit 0", "1", "2"),
               ("last code update succeeded", f'test "{_val(p, "get-function-configuration", f"--function-name {f}", query="LastUpdateStatus")}" = "Successful"', "exit 0", "1", "2")]
     if p.get("alarm"):
         health.append(("CloudWatch alarm is OK", f'test "$(aws cloudwatch describe-alarms --alarm-names {p["alarm"]} --region {p["region"]} --query \'MetricAlarms[0].StateValue\' --output text)" = "OK"', "exit 0", "1", "2"))

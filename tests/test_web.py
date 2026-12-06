@@ -770,7 +770,7 @@ def test_the_release_plan_gets_the_aws_profile_when_one_is_added(web, tmp_path):
     assert app.step_args(p, "release", "plan") == []
     assert web("POST", f"/api/projects/{pid}/docs", dict(name="aws.json", text="{}", kind="aws"))[0] == 200
     d = tmp_path / "projects" / pid / "inputs"
-    assert app.step_args(app.load(pid), "release", "plan") == ["--aws-profile", str(d / "aws.json")]
+    assert app.step_args(app.load(pid), "release", "plan") == ["--profile", str(d / "aws.json")]
 
 
 def report_with(tmp_path, pid, body):

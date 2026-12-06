@@ -47,7 +47,7 @@ MODS = {"architect": architect_agent, "coder": coder_agent, "review": review_age
 NEVER_AUTO = {("release", "promote"), ("sre", "remediate")}  # "Run all" never starts a production change; a person starts it, then authorizes the exact commands
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,70}$")
 UPLOAD_EXT = {".md", ".txt", ".pdf", ".png", ".jpg", ".jpeg", ".csv", ".json", ".jsonl", ".log", ".yaml", ".yml", ".html"}
-DOC_KINDS = ("aws", "waiver", "issues", "meeting", "release", "sre", "evidence", "incident", "allowlist", "policy", "recovery")
+DOC_KINDS = ("profile", "aws", "waiver", "issues", "meeting", "release", "sre", "evidence", "incident", "allowlist", "policy", "recovery")
 MAX_UPLOAD = 5_000_000
 MAX_BODY = 12_000_000
 TOKEN = secrets.token_urlsafe(24)
@@ -408,7 +408,8 @@ INPUTS = {
                dict(key="waiver", label="The tech lead's decisions on Critical and High findings (a JSON file)", required=False, needed_for="disposition", how=dict(type="doc", kind="waiver"), check=_doc("waiver"))],
     "release": [dict(key="request", label="The release request: artifact, version, commit, environment, window, rollback criteria", required=True, needed_for="request", how=dict(type="doc", kind="release"), check=_doc("release")),
                 _in(_REPO, needed_for="provenance to rollback"),
-                dict(key="aws", label="An AWS Lambda profile (only for that target)", required=False, needed_for="plan", how=dict(type="doc", kind="aws"), check=_doc("aws")),
+                dict(key="aws", label="A deployment profile, local Docker or AWS Lambda (the code then generates the commands)", required=False, needed_for="plan", how=dict(type="doc", kind="profile"),
+                     check=lambda p: any(x["kind"] in ("aws", "profile") for x in p["docs"])),
                 dict(key="qa_evidence", label="The QA recommendation", required=False, needed_for="readiness", supplied_by="qa", check=_file("qa", "qa-recommendation.md")),
                 dict(key="review_evidence", label="The Review disposition record", required=False, needed_for="readiness", supplied_by="review", check=_file("review", "disposition-record.md"))],
     "sre": [dict(key="service", label="The service catalog entry (add runbooks, SLOs and alert rules the same way)", required=True, needed_for="context", how=dict(type="doc", kind="sre"), check=_doc("sre")),
@@ -712,6 +713,17 @@ def inbox():
     return out
 
 
+def release_preview(pid):
+    """What a promotion would do right now, without doing it: the release agent's dry run (the same refusal checks, the exact commands, the warnings; no authorization asked, no command run
+    and nothing recorded). Read-only checks the plan itself contains, such as the AWS account check, do run."""
+    p = load(pid)
+    if not p["repo"]:
+        raise ValueError("Set the repository folder first (under 'Coder setup'): the release commands run there.")
+    r = subprocess.run([sys.executable, str(ROOT / "release" / "agent.py"), "promote", "--dry-run", "--repo", p["repo"]], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
+                       env=dict(os.environ, SDLC_WORKSPACE=str(pdir(pid))), cwd=str(pdir(pid)))
+    return dict(ok=r.returncode == 0, text=((r.stdout or "") + (r.stderr or "")).strip()[-6000:])
+
+
 def project_rows():
     """One row per project for the overview: progress, where each stage stands (done, needs a person, running, todo, not required), the current step and who it
     waits on, spend against the budget, and whether every required stage is approved. Reads the same ledgers as the stage pages."""
@@ -926,8 +938,8 @@ def step_args_rest(p, agent, step, d, src, notes):
             if not p["repo"]:
                 raise ValueError("Set the repository folder first (under 'Coder setup'): the release commands run there.")
             return ["--repo", p["repo"]]
-        aws = [str(d / x["name"]) for x in p["docs"] if x["kind"] == "aws"]
-        extra = ["--aws-profile", aws[-1]] if step == "plan" and aws else []  # the AWS Lambda profile: the deploy, health and rollback commands are generated from it
+        aws = [str(d / x["name"]) for x in p["docs"] if x["kind"] in ("aws", "profile")]
+        extra = ["--profile", aws[-1]] if step == "plan" and aws else []  # a deployment profile (local Docker or AWS Lambda): the deploy, health and rollback commands are generated from it
         return (["--repo", p["repo"]] if p["repo"] and step in ("readiness", "plan") else []) + extra  # the repository is evidence for which release targets apply
     if agent == "review" and step == "disposition":
         w = [str(d / x["name"]) for x in p["docs"] if x["kind"] == "waiver"]
@@ -1389,7 +1401,7 @@ class Handler(BaseHTTPRequestHandler):
             u = urlparse(self.path).path
             if u == "/api/projects":
                 return self._send(200, create(data))
-            m = re.fullmatch(r"/api/projects/([^/]+)/(docs|settings|run|run-everything|respond|stop|handoff-decision|skip|incident|dispositions|rework)", u)
+            m = re.fullmatch(r"/api/projects/([^/]+)/(docs|settings|run|run-everything|respond|stop|handoff-decision|skip|incident|dispositions|rework|release-preview)", u)
             if not m:
                 return self._send(404, {"error": "Not found."})
             pid, act = m.groups()
@@ -1400,6 +1412,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, settings(pid, data))
             if act == "skip":
                 return self._send(200, skip(pid, data))
+            if act == "release-preview":
+                return self._send(200, release_preview(pid))
             if act == "run-everything":
                 MANAGER.run_everything(pid, data.get("agents"))
                 audit.log("run", self.source, "start", "run-everything", MANAGER.everything.get(pid) or "started", where=pdir(pid) / "audit.jsonl")
