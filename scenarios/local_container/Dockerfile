@@ -1,0 +1,8 @@
+FROM python:3.12-slim
+ARG VERSION=dev
+ARG BAD=0
+ENV VERSION=$VERSION BAD=$BAD PYTHONDONTWRITEBYTECODE=1
+COPY server.py /app/server.py
+USER 10001
+EXPOSE 8000
+CMD ["python", "/app/server.py"]

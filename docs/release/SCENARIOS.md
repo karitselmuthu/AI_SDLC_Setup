@@ -57,7 +57,19 @@ The plan must name one of rolling, canary, blue-green, phased or feature-flagged
 - **Cost, quotas, regions:** not modelled. A rollout can fail on a quota the plan never mentions.
 - **Human control:** promotion is never automatic. The Release Manager authorizes the exact command list, the plan hash is recorded, a failed step stops the run, and rollback runs only when the approved plan's threshold is reached or the Release Manager orders it.
 
-## 5. Suggested order of work
+## 5. Running the local container scenario
+
+`python scenarios/local_container/setup_scenario.py` (needs a Docker engine, for example `colima start`) builds a sample service as `todo-demo:1.0.0`, a good `1.0.1` and a bad `1.0.2`, in a scratch git repository, and writes a release request and a profile for each release.
+
+| Scenario | What happens | Result so far |
+|---|---|---|
+| A. Good release | 1.0.1 replaces 1.0.0; both health checks pass | Commands run on a real engine: served `ok 1.0.1` |
+| B. Bad release | 1.0.2 starts but `/health` answers 500; the health checks fail; the plan's rollback restores 1.0.1 | Commands run on a real engine: failure seen, then `ok 1.0.1` again |
+| C. Refusals | An image replaced after provenance, or an earlier step not approved, refuses the promotion; a dry run says so without doing anything | Tested with a stand-in Docker; not yet run for real |
+
+What has **not** been done: the Release agent's own steps (request, plan drafting by the model, the Release Manager's approvals, monitor, rollback) end to end on this kit. They need the Release Manager's approvals, given in the page or by an explicit operator authorization, and a few cents of model calls.
+
+## 6. Suggested order of work
 
 1. L1 and L2 for a local Docker container, proven for real (Phase 1 and 2).
 2. Strategy-aware checks (a canary or blue-green plan must contain a traffic shift and a rollback of it).
