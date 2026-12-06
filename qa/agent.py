@@ -196,11 +196,13 @@ def read(briefs, f):
 
 
 def triggers(briefs, text, where):
-    basis = read(briefs, "test-scope.md") + read(briefs, "risk-plan.md")
+    sc, rk = read(briefs, "test-scope.md"), read(briefs, "risk-plan.md")
+    # only the sections about what is tested and what is at risk: the Status and Limitations boilerplate ("oracles are roles") must not trigger a rule
+    basis = "\n".join(C.section(sc, h) for h in ("Requirements-to-test map", "In scope")) + "\n" + C.section(rk, "Risk assessment")
     fix = ""
     for name, why, need, label in TRIGGERS:
         if re.search(why, basis) and not all(re.search(n, text) for n in need):
-            fix += f"This is a {name}: {where} must cover {label}. "
+            fix += f"The scope involves this area: {name}. {where.capitalize()} must cover {label}. "
     return fix
 
 

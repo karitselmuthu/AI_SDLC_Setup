@@ -135,3 +135,12 @@ def test_the_recommendation_is_ready_only_with_a_pass_and_no_open_high_defects(t
     (b / "execution-report.md").write_text("## Results\nPassed: 0. Failed: 0. Blocked: 1. Not run: 2.\n")
     (b / "defect-report.md").write_text("## Defects\n")
     assert "no passing evidence" in Q.recommendation(b)
+
+
+def test_trigger_rules_read_the_scoped_and_risk_sections_not_the_status_boilerplate(tmp_path):
+    scope = "## Status\nOracles below are roles; the API is mentioned here only.\n## Requirements-to-test map\n| UC1 | list todos | Yes | - |\n## In scope\nListing.\n"
+    (tmp_path / "test-scope.md").write_text(scope)
+    (tmp_path / "risk-plan.md").write_text("## Risk assessment\n| R1 | stale list | Low |\n")
+    assert Q.triggers(tmp_path, "nothing relevant", "the test approach") == ""
+    (tmp_path / "test-scope.md").write_text(scope.replace("Listing.", "Admin roles can delete any todo."))
+    assert "role or authorization change" in Q.triggers(tmp_path, "nothing relevant", "the test approach")
