@@ -1,3 +1,5 @@
+import json
+
 from test_web import app, new, web  # noqa: F401  (the web fixture and helper)
 
 
@@ -172,3 +174,39 @@ def test_the_container_option_is_stored_and_adds_the_flag_to_qa_execute(web, tmp
     assert "--container" in app.step_args_rest(p, "qa", "execute", app.pdir(pid), [], [])
     p["qa_container"] = False
     assert "--container" not in app.step_args_rest(p, "qa", "execute", app.pdir(pid), [], [])
+
+
+def _spend(pid, usd, calls=1):
+    f = app.pdir(pid) / "usage.jsonl"
+    with f.open("a") as h:
+        for _ in range(calls):
+            h.write(json.dumps(dict(t="2026-12-06T00:00:00", agent="qa", step="qa:scope", input=10, cache_write=0, cache_read=90, output=50, usd=usd, secs=1)) + "\n")
+
+
+def test_the_cost_of_this_run_is_what_was_spent_since_it_began(web, monkeypatch):
+    pid = new(web)
+    assert web("GET", f"/api/projects/{pid}")[1]["run_cost"] is None
+    _spend(pid, 0.5)  # spent before this run: must not count
+    monkeypatch.setattr(app.MANAGER, "start", lambda *a, **k: None)
+    assert web("POST", f"/api/projects/{pid}/run", dict(agent="qa", step="scope"))[0] == 200
+    assert web("GET", f"/api/projects/{pid}")[1]["run_cost"] == dict(calls=0, tokens_in=0, tokens_out=0, usd=0)
+    _spend(pid, 0.25, calls=2)
+    assert web("GET", f"/api/projects/{pid}")[1]["run_cost"] == dict(calls=2, tokens_in=200, tokens_out=100, usd=0.5)
+
+
+def test_a_step_started_inside_run_everything_keeps_the_runs_start_and_a_new_run_resets_it(web, monkeypatch):
+    pid = new(web)
+    monkeypatch.setattr(app.MANAGER, "start", lambda *a, **k: None)
+    app.MANAGER.base[pid] = dict(calls=0, tokens_in=0, tokens_out=0, usd=0)
+    app.MANAGER.everything[pid] = ""  # Run everything is going
+    _spend(pid, 0.1)
+    web("POST", f"/api/projects/{pid}/run", dict(agent="qa", step="scope"))
+    assert web("GET", f"/api/projects/{pid}")[1]["run_cost"]["usd"] == 0.1
+    app.MANAGER.everything[pid] = "Stopped"  # the chain ended: the next run starts a fresh count
+    web("POST", f"/api/projects/{pid}/run", dict(agent="qa", step="scope"))
+    assert web("GET", f"/api/projects/{pid}")[1]["run_cost"]["usd"] == 0
+
+
+def test_the_page_has_the_per_agent_cost_table_for_the_selected_agents(web):
+    page = open(app.ROOT / "web" / "index.html").read()
+    assert 'id="selCost"' in page and "function drawSelCost" in page and "Tokens in" in page.split("function drawSelCost")[1][:900]

@@ -489,6 +489,15 @@ def usage(pid):
     return dict(agents=by, total=total)
 
 
+def run_cost(pid):
+    """What the current or last run has cost so far: usage now minus usage when it began. None before any run since the server started."""
+    b = MANAGER.base.get(pid)
+    if b is None:
+        return None
+    t = usage(pid)["total"]
+    return {k: round(t[k] - b[k], 4) if k == "usd" else t[k] - b[k] for k in ("calls", "tokens_in", "tokens_out", "usd")}
+
+
 BUDGET_WARN = 0.8  # share of the limit at which the page warns; at 100% no new step starts
 
 
@@ -1078,6 +1087,7 @@ class Manager:
         self.runs = {}  # project id -> the runs of the current batch (one, or several for a parallel group)
         self.everything = {}  # project id -> "" while Run everything is going, else why it stopped
         self.only = {}  # project id -> the agents chosen for this one run (Run this agent), over the stored choice
+        self.base = {}  # project id -> the usage totals when the current run began, so the page can show what this run has cost (in memory: lost on a restart)
 
     def of(self, pid):
         return self.runs.get(pid, [])
@@ -1174,6 +1184,7 @@ class Manager:
         if need["blocking"]:
             raise ValueError("This run cannot start yet. Missing: " + "; ".join(need["blocking"]) + ". Add them under Inputs for this run.")
         self.only[pid] = agents
+        self.base[pid] = usage(pid)["total"]
         self.everything[pid] = ""
         self.everything[pid] = self.advance(pid)
 
@@ -1241,7 +1252,7 @@ def project_view(pid):
         dec = [json.loads(x) for x in (cb / "handoff-decisions.log").read_text().splitlines()] if (cb / "handoff-decisions.log").exists() else []
         hand = dict(ready=iss is not None, counts=handoff.counts_line(iss) if iss else "", needs_reason=handoff.needs_reason(iss) if iss else [],
                     decisions=dec[-3:])
-    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), pipeline=pipeline(p), inputs=inputs_for(p, p.get("run_agents"), tracks), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
+    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), run_cost=run_cost(pid), pipeline=pipeline(p), inputs=inputs_for(p, p.get("run_agents"), tracks), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
 
 
 def incident_action(pid, data):
@@ -1405,6 +1416,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not step:
                     return self._send(400, {"error": "Nothing to run: every step is approved, or the next one is waiting on an earlier step."})
                 pick = [x for x in data.get("recheck") or [] if x in MODS.get(agent, type("M", (), dict(STEPS={}))).STEPS]
+                if not MANAGER.active_runs(pid) and MANAGER.everything.get(pid) != "":  # "" means Run everything is still going
+                    MANAGER.base[pid] = usage(pid)["total"]  # a new run begins here; a step started inside Run everything keeps its run's start
                 MANAGER.start(pid, agent, step, bool(data.get("auto")), pick[1:] if pick else None)
                 audit.log("run", self.source, "start", f"{agent}:{step}", "auto" if data.get("auto") else "manual", where=pdir(pid) / "audit.jsonl")
                 return self._send(200, {"started": step})
