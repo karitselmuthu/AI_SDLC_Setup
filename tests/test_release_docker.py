@@ -38,6 +38,10 @@ CURL = '''#!{py}
 import json, os, sys
 st = json.load(open(os.environ["FAKE_STATE"]))
 open(os.environ["FAKE_LOG"], "a").write("curl " + " ".join(sys.argv[1:]) + "\\n")
+if st.get("warmup", 0) > 0:  # a service that has just been started does not answer yet
+    st["warmup"] -= 1
+    json.dump(st, open(os.environ["FAKE_STATE"], "w"))
+    sys.exit(7)
 ok = [i for i in st["containers"].values() if st["healthy"].get(i)]
 sys.exit(0 if ok else 22)
 '''
@@ -181,3 +185,38 @@ def test_the_dry_run_names_the_earlier_step_that_is_not_approved_yet(dk, capsys)
     RL.run_step("request", [str(dk["req"])])
     run("promote", str(dk["repo"]), True)
     assert "Promotion would be refused" in capsys.readouterr().out
+
+
+def test_the_plan_prompt_does_not_ask_for_a_literal_window_placeholder_and_the_docker_note_gives_the_coverage(dk):
+    assert "N samples every S seconds" not in (RL.PROMPTS / "plan.md").read_text() and "5 samples every 10 seconds" in (RL.PROMPTS / "plan.md").read_text()
+    staged(dk)
+    note = next(p for p in dk["seen"] if "local Docker container" in p)
+    assert "Window: 5 samples every 5 seconds" in note and "Health check service answers its health path" in note and "do not call them placeholders" in note
+
+
+def test_a_restarted_service_gets_time_to_settle_before_recovery_is_called_incomplete(dk):
+    staged(dk)
+    s = state(dk)
+    s["healthy"][PROFILE["image"]] = False
+    dk["state"].write_text(json.dumps(s))
+    run("promote", str(dk["repo"]))
+    run("monitor", str(dk["repo"]))
+    s = state(dk)
+    s["warmup"] = 2  # the previous version answers only on the third try, as a real container does
+    dk["state"].write_text(json.dumps(s))
+    run("rollback", False, str(dk["repo"]))
+    t = text(dk, "recovery-record.md")
+    assert "**RECOVERED.**" in t and "Checked 3 time(s)" in t
+
+
+def test_a_service_that_never_recovers_is_still_reported_as_incomplete_after_the_retries(dk):
+    staged(dk)
+    s = state(dk)
+    s["healthy"][PROFILE["image"]] = False
+    s["healthy"][PROFILE["previous_image"]] = False  # the previous version is broken too
+    dk["state"].write_text(json.dumps(s))
+    run("promote", str(dk["repo"]))
+    run("monitor", str(dk["repo"]))
+    run("rollback", False, str(dk["repo"]))
+    t = text(dk, "recovery-record.md")
+    assert "RECOVERY INCOMPLETE OR UNSAFE" in t and f"Checked {RL.RECOVERY_TRIES} time(s)" in t

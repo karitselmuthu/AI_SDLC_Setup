@@ -65,6 +65,7 @@ PLAN_SECTIONS = ["Rollout sequence", "Deployment strategy", "Feature flags", "Co
                  "Monitoring window", "Rollback", "Communications", "Success criteria", "Target checks"]
 NOT_STATED = re.compile(r"(?i)^\W*not stated\W*$")
 PROD = re.compile(r"(?i)\bprod(uction)?\b")
+RECOVERY_TRIES = 6  # after a rollback the health checks are re-run up to this many times, the plan's sample gap apart, to let the restarted service settle
 DESTRUCTIVE = re.compile(r"(?i)\brm\s+-\w*r\w*f?\s+/|\bmkfs\b|\bdrop\s+(database|table|schema)\b|\bgit\s+push\b|:\(\)\s*\{|\b(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?(ba)?sh\b|\bdd\s+if=")
 SECRET_NAME = re.compile(r"(?i)\b([\w.-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key)[\w.-]*)(\s*[=:]\s*)(\S+)")
 GOOD_HEALTH = re.compile(r"(?i)exit 0|value\s*(<=|>=|<|>|==)\s*-?\d+(\.\d+)?")
@@ -456,7 +457,10 @@ def run_step(name, files, repo=None, aws_file=None):
         if prof and prof.get("service") == "docker":
             extra += (f"\n\nThis release replaces a local Docker container ({prof['container']}) with image {prof['image']}; the previous image is {prof['previous_image']}. The system generates the "
                       "'Promotion commands', 'Health checks' and 'Rollback' tables from a Docker profile and replaces whatever you write there: write one placeholder row in each and do not "
-                      "invent docker commands. Use Strategy: rolling is not accurate here; use Strategy: blue-green only if the request says two containers run side by side, otherwise Strategy: phased.")
+                      "invent docker commands. Use Strategy: rolling is not accurate here; use Strategy: blue-green only if the request says two containers run side by side, otherwise Strategy: phased. "
+                      "The generated tables are real, so do not call them placeholders. Write 'Window: 5 samples every 5 seconds'. In 'Target checks' cover Image identity with 'Promotion command 2', "
+                      "Readiness probes with 'Health check service answers its health path', Rollout status with 'Health check the container is running', Rollback behavior with 'Rollback step 2'; "
+                      "Registry provenance and Configuration are 'Not covered: local image, no registry or configuration references'.")
         elif prof:
             extra += (f"\n\nThis release goes to AWS Lambda (function {prof['function']}, region {prof['region']}, alias {prof['alias']}). The system generates the 'Promotion commands', "
                       "'Health checks' and 'Rollback' tables from an AWS profile and replaces whatever you write there: write one placeholder row in each and do not invent aws commands. "
@@ -787,18 +791,24 @@ def run_rollback(manual=False, repo=None):
         print(f"  {'PASS' if res[-1]['rc'] == 0 else 'FAIL'}: {res[-1]['cmd']}")
         if res[-1]["rc"] != 0:
             break
-    after = []
+    after, tries = [], 0
     if go and len(res) == len(cmds) and all(r["rc"] == 0 for r in res):
-        for r in (r for r in rows(plan, "Health checks") if len(r) >= 5):
-            x = run_cmd(shell_cmd(r[1]), repo, 120)
-            after.append((r[0], passes(r[2], x["rc"], x["out"])))
+        win = re.search(r"(?i)Window:\s*\d+ samples? every (\d+) ?s", C.section(plan, "Monitoring window"))
+        gap = min(int(win.group(1)), 30) if win else 5
+        while tries < RECOVERY_TRIES:  # a restarted service needs a moment before it answers, so a failing check is retried before recovery is called incomplete
+            tries += 1
+            after = [(r[0], passes(r[2], (x := run_cmd(shell_cmd(r[1]), repo, 120))["rc"], x["out"])) for r in rows(plan, "Health checks") if len(r) >= 5]
+            if after and all(ok for _, ok in after):
+                break
+            if tries < RECOVERY_TRIES:
+                time.sleep(gap)
     healthy = bool(after) and all(ok for _, ok in after)
     state = ("RECOVERED" if healthy else "RECOVERY INCOMPLETE OR UNSAFE") if go else "NOT REQUIRED"
     body = "\n\n".join(["# Recovery record", "## Status\nDraft, pending review by the Release Manager.",
                         "## Outcome\n" + (f"**{state}.** Trigger: {how}. Rollout verdict was {v}." if go else f"**{state}.** Rollout verdict was {v or 'not recorded'}; no rollback ran."
                                          + (" A person decides about a PAUSE or NOT MONITORED rollout (run rollback with --manual)." if v in ("PAUSE", "NOT MONITORED") else "")),
                         "## Actions\n" + (result_table(res) + tails(res) if res else "None ran."),
-                        "## State after rollback\n" + ("\n".join(f"- {n}: {'healthy' if ok else 'STILL FAILING'}" for n, ok in after) if after else "Not verified: " + ("a rollback step failed or no check exists" if go else "no rollback ran") + "."),
+                        "## State after rollback\n" + ("\n".join(f"- {n}: {'healthy' if ok else 'STILL FAILING'}" for n, ok in after) + f"\nChecked {tries} time(s) to let the restarted service settle." if after else "Not verified: " + ("a rollback step failed or no check exists" if go else "no rollback ran") + "."),
                         "## Remaining risk\n" + ("- The previous version is serving traffic and every health check passes." if healthy else "- The service state after the incident is NOT confirmed healthy. A person must verify it now." if go
                                                  else "- None from rollback. See the rollout health record."),
                         *(["## Escalation\n**Required now.** The rollback did not restore a confirmed healthy service. Keep the release paused, tell the on-call engineer "

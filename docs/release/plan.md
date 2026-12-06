@@ -18,7 +18,7 @@ Table `| Step | Command | Purpose |` in the order they run. These are run by the
 ## Health checks
 Table `| Check | Command | Pass condition | Pause after | Roll back after |`. Pass condition is exactly `exit 0` or `value <= N` (also `>=`, `<`, `>`, `==`; the command prints the number last). Pause after and Roll back after are whole numbers of consecutive failures (the pause column may be `-`).
 ## Monitoring window
-Exactly `Window: N samples every S seconds`.
+One line in exactly this form, with real whole numbers and never the letters N or S, for example `Window: 5 samples every 10 seconds`.
 ## Rollback
 Table `| Step | Command | Purpose |` that restores the previous version. Pre-approved with this plan; the system runs it only when a Roll back after threshold is reached.
 ## Communications

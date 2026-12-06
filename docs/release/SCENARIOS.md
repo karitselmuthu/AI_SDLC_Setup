@@ -67,7 +67,9 @@ The plan must name one of rolling, canary, blue-green, phased or feature-flagged
 | B. Bad release | 1.0.2 starts but `/health` answers 500; the health checks fail; the plan's rollback restores 1.0.1 | Commands run on a real engine: failure seen, then `ok 1.0.1` again |
 | C. Refusals | An image replaced after provenance, or an earlier step not approved, refuses the promotion; a dry run says so without doing anything | Tested with a stand-in Docker; not yet run for real |
 
-What has **not** been done: the Release agent's own steps (request, plan drafting by the model, the Release Manager's approvals, monitor, rollback) end to end on this kit. They need the Release Manager's approvals, given in the page or by an explicit operator authorization, and a few cents of model calls.
+The Release agent itself (all nine steps, Haiku model, real Docker) has run scenarios A and B end to end for about USD 0.05: A ended PROMOTED, HEALTHY, rollback not required; B was previewed with the dry run, promoted, caught by monitoring after two failed health checks, rolled back by the pre-approved plan and confirmed RECOVERED. Every approval was an operator approval for those two scratch projects, so none is an independent sign-off. The real run found and fixed two problems (see the README): a literal-placeholder monitoring window in the plan prompt, and a rollback verified 0.1 seconds after the restart. A third, a health check that could not hold after a rollback, had been fixed earlier.
+
+What has **not** been done: scenario C for real, any cloud platform, and a second person acting as Release Manager.
 
 ## 6. Suggested order of work
 
