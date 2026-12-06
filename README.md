@@ -199,7 +199,9 @@ A model that has made a mistake and is asked to fix it in the same conversation 
 - **Corrections log.** Each time a person sends a draft back, or a check rejects one, the reason is appended to `corrections.jsonl` in the project folder. The last six for that agent and step are shown to **every** later run of the step, fresh or not, as facts about earlier drafts, so a reset no longer loses them.
 - **Repeated-failure stop.** If the same check failure (compared ignoring numbers and ids) has already been recorded twice on a step, no further automatic repair is tried: the log prints `REPEATED FAILURE`, and the draft goes to a person with the failing check named.
 
-Not covered: the Coder's implementation edits and QA's test-writing loop (those use a different loop and still continue one conversation), and nothing yet measures whether first drafts now pass more often. One real check confirmed that the CLI keeps a continued conversation and starts an independent one when asked.
+Not covered: the Coder's implementation edits and QA's test-writing loop (those use a different loop and still continue one conversation).
+
+**What was measured (Haiku, real calls, about USD 0.10).** The CLI keeps a continued conversation and starts an independent one when asked (a code word given in one conversation was remembered when continued and unknown in a fresh one). To compare the old and new repair, `SDLC_LEGACY_REPAIR=1` restores the old behaviour. Six real runs of two steps (the Architect design step at 30 and at 120 requirements, and the Release plan with the old prompt) produced **no first-draft failure at all**, so the repair path never ran and **the benefit is not measured**. It would need failures that happen naturally, for example a full run over several projects. What is verified is the mechanism, by tests.
 
 ### Audit log
 

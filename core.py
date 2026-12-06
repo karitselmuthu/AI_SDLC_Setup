@@ -84,6 +84,7 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
 # draft back, starts a NEW conversation that gets the task, the draft and exactly what was wrong, never the model's earlier reasoning. What a person or a check
 # has already corrected is written to corrections.jsonl (per project) and shown to every later run of the same step, so a reset does not lose it.
 CORRECTIONS_SHOWN, REPEAT_LIMIT = 6, 2
+LEGACY = bool(os.environ.get("SDLC_LEGACY_REPAIR"))  # the behaviour before this change (one continued conversation, no log), kept only to measure the difference
 
 
 def corrections_log():
@@ -133,6 +134,8 @@ def corrections_block(agent, step):
 def draft(ask_fn, agent, step, prompt, note="", previous=""):
     """The first draft, or a redraft after a person sent the previous one back. The first draft continues the agent's conversation as before, plus what was already
     corrected on this step. A redraft is a new conversation: the task, the earlier corrections, the previous draft and the person's feedback."""
+    if LEGACY:
+        return ask_fn(agent, prompt + note)
     block = corrections_block(agent, step)
     if not (note and previous):
         return ask_fn(agent, prompt + block + note)
@@ -146,6 +149,8 @@ def draft(ask_fn, agent, step, prompt, note="", previous=""):
 def repair(ask_fn, agent, step, prompt, note, text, gap):
     """One automatic repair, in a new conversation, optionally with a stronger model (SDLC_RETRY_MODEL or SDLC_RETRY_MODEL_<AGENT>). If this same failure has already been
     recorded REPEAT_LIMIT times on this step, repair is not attempted again: it is not working, so the draft goes to a person with a plain notice."""
+    if LEGACY:
+        return ask_fn(agent, gap)
     block = corrections_block(agent, step)
     seen = sum(1 for r in corrections(agent, step) if r.get("kind") == "check" and r.get("fp") == fingerprint(gap))
     note_correction(agent, step, "check", gap)

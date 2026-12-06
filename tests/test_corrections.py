@@ -122,3 +122,12 @@ def test_an_agent_loop_records_the_persons_feedback_redrafts_fresh_and_a_later_r
     monkeypatch.setattr(agent, "approve", lambda who: True)
     agent.qualify([str(doc)])
     assert "the problem statement must name the client" in later[0]
+
+
+def test_the_legacy_switch_restores_the_old_continued_conversation_and_writes_no_log(monkeypatch):
+    monkeypatch.setattr(core, "LEGACY", True)
+    ask = Recorder(["D", "R"])
+    assert core.draft(ask, "qa", "scope", "TASK", "\n\nHuman feedback: x", "OLD") == "D"
+    assert core.repair(ask, "qa", "scope", "TASK", "", "BAD", "the gap") == "R"
+    assert [c["prompt"] for c in ask.calls] == ["TASK\n\nHuman feedback: x", "the gap"] and not any(c["fresh"] for c in ask.calls)
+    assert core.corrections("qa", "scope") == []
