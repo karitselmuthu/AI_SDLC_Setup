@@ -197,8 +197,8 @@ def read(briefs, f):
 
 def triggers(briefs, text, where):
     sc, rk = read(briefs, "test-scope.md"), read(briefs, "risk-plan.md")
-    # only the sections about what is tested and what is at risk: the Status and Limitations boilerplate ("oracles are roles") must not trigger a rule
-    basis = "\n".join(C.section(sc, h) for h in ("Requirements-to-test map", "In scope")) + "\n" + C.section(rk, "Risk assessment")
+    # the Status section is boilerplate ("oracles below are roles") and must not trigger a rule; everything else about scope and risk does
+    basis = re.sub(r"(?s)^## Status.*?(?=^## |\Z)", "", sc, flags=re.M) + rk
     fix = ""
     for name, why, need, label in TRIGGERS:
         if re.search(why, basis) and not all(re.search(n, text) for n in need):

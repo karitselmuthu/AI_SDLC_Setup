@@ -54,7 +54,7 @@ def test_boundary_conditions_cover_min_max_empty_malformed_duplicate_out_of_rang
 def test_role_api_and_migration_changes_trigger_their_required_checks(tmp_path, case, scope_word, good, bad):
     b = briefs(tmp_path, test_scope_md=SCOPE + scope_word, risk_plan_md="## Risk assessment\n")
     base = DOCS["STEP 4"]
-    assert "This is a" in Q.check_design(b, base + bad, None)
+    assert "The scope involves" in Q.check_design(b, base + bad, None)
     assert Q.check_design(b, base + good, None) == ""
 
 
