@@ -70,7 +70,7 @@ RELEASE_CLAIM = re.compile(r"(?i)\b(approved for release|release approved|you ma
 # ---- deterministic checks: each returns the fix-up prompt for the model, or '' --------------------------------------------
 
 def ac_ids(text):
-    return sorted(set(re.findall(r"\bAC\d+\b", text)), key=lambda i: int(i[2:]))
+    return sorted(set(re.findall(r"\b(?:AC|UC)\d+\b", text)), key=lambda i: (i[:2], int(i[2:])))  # UC ids come from an approved use-case audit used when there is no ticket
 
 
 def sections_missing(text, *titles):
@@ -421,6 +421,13 @@ RETRIES = 2  # a failing check is re-run this many times so instability is seen;
 
 
 def run_recorded(repo, cmds):
+    if os.environ.get("SDLC_QA_CONTAINER") == "1":  # --container: the checks run in a locked-down container (network off), not on this machine
+        import portfolio
+        out = portfolio.container_checks(repo, cmds)
+        for r in out:
+            r["attempts"] = [r["rc"]]
+            r["env"] = r.get("env") or (C.env_failure(r["rc"], r["tail"]) if r["rc"] != 0 else "")
+        return out
     out = C.run_checks(repo, cmds)
     for r in out:
         r["attempts"] = [r["rc"]]
@@ -549,6 +556,9 @@ def run_recommend():
 if __name__ == "__main__":
     args = sys.argv[1:]
     checks = []
+    if "--container" in args:
+        args.remove("--container")
+        os.environ["SDLC_QA_CONTAINER"] = "1"
     while "--check" in args:
         i = args.index("--check")
         checks.append(args[i + 1])

@@ -192,3 +192,26 @@ def test_the_working_copy_is_made_under_the_portfolio_folder_and_the_image_match
 
     P.test_repo(pyrepo(tmp_path), runner=run)
     assert seen["mount"].startswith(str(P.ROOT / "work")) and seen["platform"] in ("linux/arm64", "linux/amd64")
+
+
+def test_qa_checks_run_in_the_container_with_the_network_off_and_each_result_is_recorded(tmp_path):
+    calls = []
+    res = P.container_checks(pyrepo(tmp_path), ["pytest -q", "ruff check ."], runner=fake([(0, "", False), (0, "ok", False), (1, "E501\n", False)], calls))
+    assert [(r["cmd"], r["rc"]) for r in res] == [("pytest -q", 0), ("ruff check .", 1)] and res[0]["env"] == ""
+    nets = [c[1][c[1].index("--network") + 1] for c in calls]
+    assert nets == ["bridge", "none", "none"] and calls[1][1][-1] == "pytest -q"
+
+
+def test_a_failed_install_or_an_unsupported_stack_blocks_every_check_with_a_reason(tmp_path):
+    res = P.container_checks(pyrepo(tmp_path), ["pytest"], runner=fake([(1, "no matching distribution\n", False)], []))
+    assert res[0]["rc"] == 125 and "install failed" in res[0]["env"]
+    node = make(tmp_path / "n", {"package.json": "{}"})
+    assert "Python repositories only" in P.container_checks(node, ["npm test"], runner=fake([], []))[0]["env"]
+
+
+def test_the_qa_agent_uses_the_container_only_when_asked(tmp_path, monkeypatch):
+    from qa import agent as Q
+    monkeypatch.setattr(P, "container_checks", lambda repo, cmds: [dict(cmd=c, rc=1, secs=0, tail="boom", env="") for c in cmds])
+    monkeypatch.setenv("SDLC_QA_CONTAINER", "1")
+    out = Q.run_recorded(tmp_path, ["x"])
+    assert out[0]["rc"] == 1 and out[0]["attempts"] == [1]

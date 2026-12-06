@@ -113,6 +113,12 @@ def safe_name(name):
     return re.sub(r"[^A-Za-z0-9._-]", "_", pathlib.Path(name or "").name)[:80]
 
 
+PRESETS = {"full": ("Full run: every stage", None),
+           "repo": ("I only have a repository: use-case audit, QA and Review", ["qa", "review"]),
+           "ticket": ("I have a ticket and a repository: Coder, QA and Review", ["coder", "qa", "review"]),
+           "docs": ("I only have documents: Work Intake and Architect", ["triage", "architect"])}
+
+
 def create(data):
     name, desc = (data.get("name") or "").strip(), (data.get("description") or "").strip()
     if not 1 <= len(name) <= 80:
@@ -122,6 +128,9 @@ def create(data):
     kind = data.get("kind") or "new"
     if kind not in ("new", "existing"):
         raise ValueError("The project is either new or existing.")
+    preset = data.get("preset") or "full"
+    if preset not in PRESETS:
+        raise ValueError("Unknown starting point. Choose one of: " + ", ".join(PRESETS) + ".")
     pid = (re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "project") + "-" + secrets.token_hex(2)
     d = PROJECTS / pid
     for sub in ("inputs", "architect/briefs", "architect/baseline", "coder/briefs", "qa/briefs"):
@@ -130,7 +139,7 @@ def create(data):
         f"# Project description (supplied by the user)\n\nSource: entered on the web page by the user. Nothing else is known about the client, "
         f"the industry, the environment, the budget or the timeline unless a document says so. Anything not stated here is not known.\n\n## {name}\n\n{desc}\n")
     p = dict(id=pid, name=name, description=desc, kind=kind, created=datetime.now(timezone.utc).isoformat(timespec="seconds"), repo="", ticket=False,
-             checks=[], note="", docs=[dict(name="project-brief.md", kind="source")])
+             checks=[], note="", docs=[dict(name="project-brief.md", kind="source")], run_agents=PRESETS[preset][1])
     (d / "project.json").write_text(json.dumps(p, indent=1))
     return p
 
@@ -312,6 +321,8 @@ def apply_settings(pid, data, p):
         p["budget_usd"] = round(val, 2) or None
     if "actions" in data:
         p["actions"] = [c.strip()[:200] for c in data["actions"] if isinstance(c, str) and c.strip()][:5]
+    if "qa_container" in data:
+        p["qa_container"] = bool(data["qa_container"])
     if "checks" in data:
         p["checks"] = [c.strip()[:200] for c in data["checks"] if isinstance(c, str) and c.strip()][:10]
 
@@ -376,6 +387,8 @@ _file = lambda agent, name: (lambda p: (pdir(p["id"]) / agent / "briefs" / name)
 _flag = lambda key: (lambda p: bool(p.get(key)))
 _REPO = dict(key="repo", label="The repository: a folder on this computer, or a GitHub address to copy", how=dict(type="repo"), check=_flag("repo"))
 _TICKET = dict(key="ticket", label="The approved ticket (status, description, acceptance criteria)", how=dict(type="ticket"), check=_flag("ticket"))
+_audit = lambda p: any(s["name"] == "usecases" and s["status"] == "approved" for s in steps_status(p["id"], "qa"))  # an approved use-case audit stands in for a ticket in QA's scope step
+_QA_TICKET = {**_TICKET, "label": "The approved ticket, or an approved use-case audit of the repository (QA step 0)", "check": lambda p: bool(p.get("ticket")) or _audit(p)}
 _in = lambda base, **kw: {**base, "required": kw.pop("required", True), **kw}
 INPUTS = {
     "triage": [dict(key="issues", label="Issues: a csv, json or markdown file (or use the README scope or the repository's open issues)", required=True, needed_for="import",
@@ -387,7 +400,7 @@ INPUTS = {
     "coder": [_in(_REPO, needed_for="every step"), _in(_TICKET, needed_for="understand"),
               dict(key="checks", label="Check commands to run (otherwise chosen from the detected stack)", required=False, needed_for="tests and review", how=dict(type="checks"), check=_flag("checks")),
               dict(key="baseline", label="The approved Architect baseline", required=False, needed_for="understand", supplied_by="architect", check=_file("architect", "solution-baseline.md"))],
-    "qa": [_in(_REPO, needed_for="every step except recommend"), _in(_TICKET, needed_for="scope"),
+    "qa": [_in(_REPO, needed_for="every step except recommend"), _in(_QA_TICKET, needed_for="scope"),
            dict(key="checks", label="Check commands to run (otherwise chosen from the detected stack)", required=False, needed_for="execute", how=dict(type="checks"), check=_flag("checks")),
            dict(key="change", label="The change details (pull request text)", required=False, needed_for="scope", supplied_by="coder", check=_file("coder", "pull-request.md"))],
     "review": [_in(_REPO, needed_for="every step"), _in(_TICKET, needed_for="context"),
@@ -931,10 +944,12 @@ def step_args_rest(p, agent, step, d, src, notes):
     if agent == "qa":
         if step == "scope":
             if not p["ticket"]:
-                raise ValueError("Paste the approved ticket first (under 'Coder setup').")
+                if _audit(p):  # no ticket: the approved use-case audit is the requirements, one UC per row
+                    return [str(pdir(p["id"]) / "qa" / "briefs" / "use-case-audit.md"), *repo]
+                raise ValueError("Paste the approved ticket first (under 'Coder setup'), or run and approve the QA use-case audit.")
             cb = pdir(p["id"]) / "coder" / "briefs"  # the change details the QA agent reviews, when the Coder has produced them
             return [str(d / "ticket.md"), *[str(cb / f) for f in ("pull-request.md", "change-plan.md") if (cb / f).exists()], *repo]
-        return repo + ([a for c in p["checks"] for a in ("--check", c)] if step == "execute" else [])
+        return repo + ([a for c in p["checks"] for a in ("--check", c)] + (["--container"] if p.get("qa_container") else []) if step == "execute" else [])
     if step == "understand":
         if not p["ticket"]:
             raise ValueError("Paste the approved ticket first (under 'Coder setup').")

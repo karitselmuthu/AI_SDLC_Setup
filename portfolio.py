@@ -235,6 +235,34 @@ def test_repo(repo, runner=docker_run, install_timeout=DEFAULT_INSTALL_TIMEOUT, 
             shutil.rmtree(work, ignore_errors=True)
 
 
+def container_checks(repo, cmds, runner=docker_run, install_timeout=DEFAULT_INSTALL_TIMEOUT, timeout=DEFAULT_TEST_TIMEOUT, workdir=None):
+    """Run QA's approved check commands in the same locked-down container (install with network, each command without). Python repositories only.
+    Returns one record per command: cmd, rc, secs, tail (a result the caller records as it would a local run). A command that could not be run has rc 125 and a reason in `env`."""
+    repo = pathlib.Path(repo)
+    blocked = lambda why: [dict(cmd=c, rc=125, secs=0, tail=why, env=why) for c in cmds]
+    top = set(os.listdir(repo))
+    if "package.json" in top and not top & {"requirements.txt", "pyproject.toml", "setup.py"}:
+        return blocked("the container run supports Python repositories only")
+    base = pathlib.Path(workdir or ROOT / "work")
+    base.mkdir(parents=True, exist_ok=True)
+    work = pathlib.Path(tempfile.mkdtemp(prefix="qa-", dir=base))
+    try:
+        shutil.copytree(repo, work, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git", "node_modules", ".venv", "venv", "__pycache__"))
+        (work / ".tmp").mkdir()
+        name = "qa-" + uuid.uuid4().hex[:10]
+        rc, out, timed = runner(name + "-i", container_args(work, "bridge", install_command(top)), install_timeout)
+        if timed or rc != 0:
+            return blocked(("dependency install timed out" if timed else "dependency install failed in the container") + ":\n" + tail(out, 8))
+        res = []
+        for i, c in enumerate(cmds):
+            t0 = time.time()
+            rc, out, timed = runner(f"{name}-{i}", container_args(work, "none", c), timeout)
+            res.append(dict(cmd=c, rc="timeout" if timed else rc, secs=round(time.time() - t0, 1), tail=tail(out), env=f"stopped after {timeout} seconds" if timed else ""))
+        return res
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def run_tests(results, repos_dir, only=None, runner=docker_run, **kw):
     """Run the container tests for every scanned repository that has tests (or just the ones named); the record goes into each result."""
     for r in results:

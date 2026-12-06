@@ -145,3 +145,30 @@ def test_running_one_agent_checks_only_that_agents_inputs_and_leaves_the_stored_
     web("POST", f"/api/projects/{pid}/settings", dict(repo=str(app.ROOT)))
     assert web("POST", f"/api/projects/{pid}/run-everything", dict(agents=["release"]))[0] == 200
     assert seen["only"] == ["release"]
+
+
+def test_a_starting_point_sets_which_agents_the_project_runs(web):
+    mk = lambda preset: web("POST", "/api/projects", dict(name="P", description="A project with a preset.", preset=preset))
+    assert mk("full")[1]["run_agents"] is None
+    pid = mk("repo")[1]["id"]
+    assert web("GET", f"/api/projects/{pid}")[1]["project"]["run_agents"] == ["qa", "review"]
+    assert [a["agent"] for a in _inputs(web, pid)["agents"]] == ["qa", "review"]
+    assert mk("nope")[0] == 400
+
+
+def test_leaving_agents_out_of_the_run_changes_the_overview_totals_and_stages(web):
+    pid = new(web)
+    before = _row(web, pid)
+    web("POST", f"/api/projects/{pid}/settings", dict(run_agents=["qa"]))
+    after = _row(web, pid)
+    assert after["total"] < before["total"] and {s["agent"]: s["state"] for s in after["stages"]}["coder"] == "notreq"
+
+
+def test_the_container_option_is_stored_and_adds_the_flag_to_qa_execute(web, tmp_path):
+    pid = new(web)
+    assert web("POST", f"/api/projects/{pid}/settings", dict(qa_container=True))[1]["qa_container"] is True
+    p = app.load(pid)
+    p["repo"] = str(tmp_path)
+    assert "--container" in app.step_args_rest(p, "qa", "execute", app.pdir(pid), [], [])
+    p["qa_container"] = False
+    assert "--container" not in app.step_args_rest(p, "qa", "execute", app.pdir(pid), [], [])

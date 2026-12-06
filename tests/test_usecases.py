@@ -115,3 +115,27 @@ def test_the_step_runs_through_the_engine_repairs_once_and_appends_the_computed_
     assert len(seen) == 2 and "do not check out" in seen[1]  # one repair pass, because the first quote was not in the README
     assert "| Implemented and tested | 1 |" in out and "| Total | 2 |" in out and "bitcoin" not in out
     assert any(json.loads(x)["step"] == "usecases" for x in (tmp_path / "qa/briefs/approvals.log").read_text().splitlines())
+
+
+def test_use_case_ids_count_as_requirements_so_scope_can_run_on_an_audit_without_a_ticket(tmp_path):
+    assert Q.ac_ids("UC2 and UC10 and AC1") == ["AC1", "UC2", "UC10"]
+    audit = "## Use cases\n| UC1 | a | b |\n| UC2 | c | d |\n"
+    ok = "## Requirements-to-test map\n| UC1 | q | y | n |\n| UC2 | q | y | n |\n## Open questions\n| Q1 | x | lead | Assumption: as documented |\n## In scope\nx\n## Out of scope\ny\n"
+    assert Q.check_scope(tmp_path, ok, None, audit) == ""
+    assert "UC2" in Q.check_scope(tmp_path, ok.replace("| UC2 | q | y | n |\n", ""), None, audit)
+
+
+def test_an_approved_audit_replaces_the_ticket_input_and_feeds_the_scope_step(web, monkeypatch, tmp_path):
+    pid = new(web)
+    web("POST", f"/api/projects/{pid}/settings", dict(run_agents=["qa"]))
+    ticket = lambda: {i["key"]: i for a in web("GET", f"/api/projects/{pid}")[1]["inputs"]["agents"] for i in a["inputs"]}["ticket"]["status"]
+    assert ticket() == "missing"
+    p = app.load(pid)
+    p["repo"] = str(tmp_path)
+    with pytest.raises(ValueError, match="use-case audit"):
+        app.step_args_rest(p, "qa", "scope", app.pdir(pid), [], [])
+    real = app.steps_status
+    monkeypatch.setattr(app, "steps_status", lambda q, agent: [dict(s, status="approved") if s["name"] == "usecases" else s for s in real(q, agent)])
+    assert ticket() == "provided"
+    args = app.step_args_rest(p, "qa", "scope", app.pdir(pid), [], [])
+    assert args[0].endswith("qa/briefs/use-case-audit.md")
