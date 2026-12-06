@@ -90,3 +90,44 @@ def test_a_project_can_leave_out_sre_and_the_totals_and_pipeline_follow(web):
 def test_the_first_stage_is_shown_as_backlog_not_triage(web):
     pl = web("GET", f"/api/projects/{new(web)}")[1]["pipeline"]
     assert pl[0]["agent"] == "triage" and pl[0]["name"] == "Work Intake Agent"
+
+
+# ---- choosing which agents to run, and the inputs they need -------------------------------------------------------------------
+
+def _inputs(web, pid):
+    return web("GET", f"/api/projects/{pid}")[1]["inputs"]
+
+
+def test_every_agent_lists_what_it_needs_and_what_is_missing(web):
+    pid = new(web)
+    inp = _inputs(web, pid)
+    assert inp["selection"] is None
+    by = {a["agent"]: {i["key"]: i for i in a["inputs"]} for a in inp["agents"]}
+    assert by["coder"]["repo"]["status"] == "missing" and by["coder"]["checks"]["status"] == "optional"
+    assert by["architect"]["scope"]["supplied_by"] == "triage"
+
+
+def test_choosing_agents_is_stored_validated_and_leaves_the_others_out(web):
+    pid = new(web)
+    assert web("POST", f"/api/projects/{pid}/settings", dict(run_agents=[]))[0] == 400
+    assert web("POST", f"/api/projects/{pid}/settings", dict(run_agents=["nope"]))[0] == 400
+    assert web("POST", f"/api/projects/{pid}/settings", dict(run_agents=["review", "qa"]))[1]["run_agents"] == ["qa", "review"]
+    inp = _inputs(web, pid)
+    assert [a["agent"] for a in inp["agents"]] == ["qa", "review"] and inp["first"] == "qa"
+    assert "Not in this run" in {x["agent"]: x for x in web("GET", f"/api/projects/{pid}")[1]["pipeline"]}["coder"]["note"]
+    assert web("POST", f"/api/projects/{pid}/settings", dict(run_agents=None))[1]["run_agents"] is None
+
+
+def test_a_run_lists_every_missing_input_at_once_and_does_not_start(web):
+    pid = new(web)
+    code, body = web("POST", f"/api/projects/{pid}/run-everything", dict(agents=["qa"]))
+    assert code == 400 and "repository" in body["error"].lower() and "ticket" in body["error"].lower()
+    assert pid not in app.MANAGER.everything
+    assert web("POST", f"/api/projects/{pid}/run-everything", dict(agents=["bogus"]))[0] == 400
+
+
+def test_an_input_an_earlier_chosen_agent_supplies_is_not_called_missing(web):
+    pid = new(web)
+    web("POST", f"/api/projects/{pid}/settings", dict(run_agents=["coder", "qa"]))
+    qa = {i["key"]: i for a in _inputs(web, pid)["agents"] if a["agent"] == "qa" for i in a["inputs"]}
+    assert qa["change"]["status"] == "supplied by Coding Agent in this run"

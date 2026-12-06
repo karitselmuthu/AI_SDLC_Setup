@@ -288,6 +288,12 @@ def apply_settings(pid, data, p):
         if text:
             (pdir(pid) / "inputs/ticket.md").write_text(text + "\n")
         p["ticket"] = bool(text) or p["ticket"]
+    if "run_agents" in data:
+        v = data["run_agents"]
+        bad = [] if v is None else [x for x in v if x not in AGENT_ORDER]
+        if v is not None and (not v or bad or not isinstance(v, list)):
+            raise ValueError("Choose at least one agent from: " + ", ".join(AGENT_ORDER) + ".")
+        p["run_agents"] = None if v is None else [x for x in AGENT_ORDER if x in v]
     if "hidden" in data:
         p["hidden"] = bool(data["hidden"])
     if "not_needed" in data:
@@ -346,12 +352,83 @@ NOTES = {"new": {"triage": "Not required for a new project: there is no backlog 
 OPTIONAL_STAGES = ("triage", "sre")  # a person may mark these as not needed for a project; the others always apply
 
 
-def skipped(p):
-    """The stages a project does not need, with why: those its kind leaves out, plus the ones a person marked as not needed."""
+AGENT_ORDER = tuple(g[0] for g in PIPELINE)
+
+
+def skipped(p, run=True, only=None):
+    """The stages a project does not need, with why: those its kind leaves out, the ones a person marked as not needed, and (when run is true) the agents left
+    out of the chosen run. `only` overrides the stored choice for one run."""
     out = dict(NOTES.get(p.get("kind", "existing"), {}))
     for a in p.get("not_needed", []):
         out.setdefault(a, "Left out: this project was marked as not needing it.")
+    sel = only if only is not None else p.get("run_agents")
+    if run and sel is not None:
+        for a in AGENT_ORDER:
+            if a not in sel:
+                out.setdefault(a, "Not in this run: you chose which agents to run.")
     return out
+
+
+# ---- what each agent needs, in one place: the page's inputs panel, the check before a run and the docs all read this -----------------------------------
+
+_doc = lambda kind: (lambda p: any(x["kind"] == kind for x in p["docs"]))
+_file = lambda agent, name: (lambda p: (pdir(p["id"]) / agent / "briefs" / name).exists())
+_flag = lambda key: (lambda p: bool(p.get(key)))
+_REPO = dict(key="repo", label="The repository: a folder on this computer, or a GitHub address to copy", how=dict(type="repo"), check=_flag("repo"))
+_TICKET = dict(key="ticket", label="The approved ticket (status, description, acceptance criteria)", how=dict(type="ticket"), check=_flag("ticket"))
+_in = lambda base, **kw: {**base, "required": kw.pop("required", True), **kw}
+INPUTS = {
+    "triage": [dict(key="issues", label="Issues: a csv, json or markdown file (or use the README scope or the repository's open issues)", required=True, needed_for="import",
+                    how=dict(type="doc", kind="issues"), check=_doc("issues"))],
+    "architect": [dict(key="brief", label="Source documents: the brief, RFP or requirements", required=True, needed_for="qualify to proposal", how=dict(type="doc", kind="source"), check=_doc("source")),
+                  dict(key="meeting", label="Client meeting notes (or a note saying there was no meeting)", required=False, needed_for="record", how=dict(type="doc", kind="meeting"), check=_doc("meeting")),
+                  dict(key="scope", label="The approved Work Intake scope", required=False, needed_for="every step (the design follows the agreed scope)", supplied_by="triage",
+                       check=lambda p: bool(approved_scope(p["id"])))],
+    "coder": [_in(_REPO, needed_for="every step"), _in(_TICKET, needed_for="understand"),
+              dict(key="checks", label="Check commands to run (otherwise chosen from the detected stack)", required=False, needed_for="tests and review", how=dict(type="checks"), check=_flag("checks")),
+              dict(key="baseline", label="The approved Architect baseline", required=False, needed_for="understand", supplied_by="architect", check=_file("architect", "solution-baseline.md"))],
+    "qa": [_in(_REPO, needed_for="every step except recommend"), _in(_TICKET, needed_for="scope"),
+           dict(key="checks", label="Check commands to run (otherwise chosen from the detected stack)", required=False, needed_for="execute", how=dict(type="checks"), check=_flag("checks")),
+           dict(key="change", label="The change details (pull request text)", required=False, needed_for="scope", supplied_by="coder", check=_file("coder", "pull-request.md"))],
+    "review": [_in(_REPO, needed_for="every step"), _in(_TICKET, needed_for="context"),
+               dict(key="change", label="The change details (pull request text)", required=False, needed_for="context", supplied_by="coder", check=_file("coder", "pull-request.md")),
+               dict(key="waiver", label="The tech lead's decisions on Critical and High findings (a JSON file)", required=False, needed_for="disposition", how=dict(type="doc", kind="waiver"), check=_doc("waiver"))],
+    "release": [dict(key="request", label="The release request: artifact, version, commit, environment, window, rollback criteria", required=True, needed_for="request", how=dict(type="doc", kind="release"), check=_doc("release")),
+                _in(_REPO, needed_for="provenance to rollback"),
+                dict(key="aws", label="An AWS Lambda profile (only for that target)", required=False, needed_for="plan", how=dict(type="doc", kind="aws"), check=_doc("aws")),
+                dict(key="qa_evidence", label="The QA recommendation", required=False, needed_for="readiness", supplied_by="qa", check=_file("qa", "qa-recommendation.md")),
+                dict(key="review_evidence", label="The Review disposition record", required=False, needed_for="readiness", supplied_by="review", check=_file("review", "disposition-record.md"))],
+    "sre": [dict(key="service", label="The service catalog entry (add runbooks, SLOs and alert rules the same way)", required=True, needed_for="context", how=dict(type="doc", kind="sre"), check=_doc("sre")),
+            dict(key="evidence", label="A metrics snapshot: a .csv with time, metric, value", required=True, needed_for="health", how=dict(type="doc", kind="evidence"), check=_doc("evidence")),
+            dict(key="incident", label="The incident note", required=True, needed_for="triage", how=dict(type="doc", kind="incident"), check=_doc("incident")),
+            dict(key="policy", label="A remediation policy (only to authorize an action)", required=False, needed_for="remediate", how=dict(type="doc", kind="policy"), check=_doc("policy")),
+            dict(key="allowlist", label="A remediation allowlist (only to authorize an action)", required=False, needed_for="remediate", how=dict(type="doc", kind="allowlist"), check=_doc("allowlist"))],
+}
+
+
+def inputs_for(p, sel=None, tracks=None):
+    """What the chosen agents need, each input as provided, missing (required), optional, or supplied by an earlier agent in the same run. `blocking` lists the required
+    inputs of the agent the run would start now: later agents' inputs are shown but only pause the run when it gets there, as before. sel None is the full run."""
+    sk = skipped(p, run=False)
+    issues = any(x["kind"] == "issues" for x in p["docs"])
+    chosen = [a for a in AGENT_ORDER if (a in sel if sel is not None else a not in sk and a != "sre" and (a != "triage" or issues))]
+    done = lambda a: (lambda t: bool(t and t["total"] and t["approved"] + t["skipped"] >= t["total"]))(
+        (tracks or {}).get(a) or (lambda st: dict(total=len(st), approved=sum(s["status"] == "approved" for s in st), skipped=sum(s["status"] == "skipped" for s in st)))(counted(steps_status(p["id"], a))))
+    first = next((a for a in chosen if a != "sre" and not done(a)), None) or next((a for a in chosen if a == "sre"), None)
+    names = {g[0]: g[1] for g in PIPELINE}
+    rows, blocking = [], []
+    for a in chosen:
+        items = []
+        for spec in INPUTS[a]:
+            ok = spec["check"](p)
+            by = spec.get("supplied_by", "")
+            later = not ok and by in chosen and chosen.index(by) < chosen.index(a)
+            status = "provided" if ok else f"supplied by {names[by]} in this run" if later else "missing" if spec["required"] else "optional"
+            items.append(dict(key=spec["key"], label=spec["label"], required=spec["required"], needed_for=spec.get("needed_for", ""), how=spec.get("how"), status=status, supplied_by=by))
+            if a == first and spec["required"] and not ok:
+                blocking.append(f"{names[a]}: {spec['label']}")
+        rows.append(dict(agent=a, name=names[a], first=a == first, inputs=items))
+    return dict(selection=sel, agents=rows, blocking=blocking, first=first)
 
 
 def pipeline(p):
@@ -597,7 +674,7 @@ def inbox():
     out = []
     for f in sorted(PROJECTS.glob("*/project.json"), key=lambda x: x.stat().st_mtime, reverse=True):
         p = json.loads(f.read_text())
-        skip = skipped(p)
+        skip = skipped(p, run=False)
         mine = []
         for agent, *_ in PIPELINE:
             if agent in MODS and agent not in skip:
@@ -985,6 +1062,7 @@ class Manager:
     def __init__(self):
         self.runs = {}  # project id -> the runs of the current batch (one, or several for a parallel group)
         self.everything = {}  # project id -> "" while Run everything is going, else why it stopped
+        self.only = {}  # project id -> the agents chosen for this one run (Run this agent), over the stored choice
 
     def of(self, pid):
         return self.runs.get(pid, [])
@@ -1044,14 +1122,17 @@ class Manager:
     def advance(self, pid):
         """Run everything: start the next stage that is not finished. Returns "" if a step was started, else why it stopped. Never starts a promotion."""
         p = load(pid)
+        sel = self.only.get(pid) if self.only.get(pid) is not None else p.get("run_agents")
+        if sel is not None and not set(sel) & set(self.ORDER):
+            return "SRE is started from its own card: it needs a service record, evidence and an incident."
         for agent in self.ORDER:
-            if agent in skipped(p):
+            if agent in skipped(p, only=sel):
                 continue
             st = steps_status(pid, agent)
             if all(s["status"] in ("approved", "skipped") for s in counted(st)):
                 continue
-            if agent == "triage" and not any(x["kind"] == "issues" for x in p["docs"]):
-                continue  # no issues were added: nothing to sort
+            if agent == "triage" and sel is None and not any(x["kind"] == "issues" for x in p["docs"]):
+                continue  # a full run with no issues added: nothing to sort
             step = next_step(pid, agent)
             name = dict((x[0], x[1]) for x in PIPELINE)[agent]
             if not step:
@@ -1065,11 +1146,19 @@ class Manager:
             except ValueError as e:
                 return f"{name}: {e}"
             return ""
-        return "Everything up to promotion is approved."
+        return "Everything chosen for this run is approved." if sel is not None else "Everything up to promotion is approved."
 
-    def run_everything(self, pid):
+    def run_everything(self, pid, agents=None):
+        """Start a run: the full run, the agents chosen for the project, or `agents` for this one run. Refused with every missing input listed at once."""
+        p = load(pid)
+        if agents is not None and (not isinstance(agents, list) or not agents or [x for x in agents if x not in AGENT_ORDER]):
+            raise ValueError("Choose at least one agent from: " + ", ".join(AGENT_ORDER) + ".")
         if self.active_runs(pid):
             raise ValueError("A step is already running for this project. Answer it or stop it first.")
+        need = inputs_for(p, agents if agents is not None else p.get("run_agents"))
+        if need["blocking"]:
+            raise ValueError("This run cannot start yet. Missing: " + "; ".join(need["blocking"]) + ". Add them under Inputs for this run.")
+        self.only[pid] = agents
         self.everything[pid] = ""
         self.everything[pid] = self.advance(pid)
 
@@ -1137,7 +1226,7 @@ def project_view(pid):
         dec = [json.loads(x) for x in (cb / "handoff-decisions.log").read_text().splitlines()] if (cb / "handoff-decisions.log").exists() else []
         hand = dict(ready=iss is not None, counts=handoff.counts_line(iss) if iss else "", needs_reason=handoff.needs_reason(iss) if iss else [],
                     decisions=dec[-3:])
-    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), pipeline=pipeline(p), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
+    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), pipeline=pipeline(p), inputs=inputs_for(p, p.get("run_agents"), tracks), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
 
 
 def incident_action(pid, data):
@@ -1286,7 +1375,7 @@ class Handler(BaseHTTPRequestHandler):
             if act == "skip":
                 return self._send(200, skip(pid, data))
             if act == "run-everything":
-                MANAGER.run_everything(pid)
+                MANAGER.run_everything(pid, data.get("agents"))
                 audit.log("run", self.source, "start", "run-everything", MANAGER.everything.get(pid) or "started", where=pdir(pid) / "audit.jsonl")
                 return self._send(200, {"note": MANAGER.everything.get(pid)})
             if act == "rework":
@@ -1316,6 +1405,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if act == "stop":
                 MANAGER.everything.pop(pid, None)
+                MANAGER.only.pop(pid, None)
                 for q in MANAGER.active_runs(pid):
                     q.auto = False
                     q.stop()
