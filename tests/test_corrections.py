@@ -218,3 +218,73 @@ def test_work_intake_records_a_run_when_started_from_the_command_line(tmp_path):
     r = subprocess.run(["python3", str(__import__("pathlib").Path(core.__file__).parent / "triage" / "agent.py"), "import", str(f)], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
     rows = [json.loads(x) for x in (tmp_path / "ws" / "runs.jsonl").read_text().splitlines()]
     assert [x["event"] for x in rows] == ["start", "approval_requested", "end"] and rows[-1]["outcome"].startswith("error: EOFError") and rows[0]["agent"] == "triage" and rows[0]["inputs"][0]["sha256"], r.stderr[-300:]
+
+
+# ---- timeout and retry on a model call ----------------------------------------------------------------------------------------------------------------
+
+OK = json.dumps({"result": "fine", "usage": {}})
+
+
+def calls_with(monkeypatch, tmp_path, outcomes):
+    """Replace the CLI: each outcome is a stdout string, 'timeout', or an exception. Returns the list of commands seen."""
+    monkeypatch.setenv("SDLC_WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(core, "sessions", {})
+    monkeypatch.setattr(core, "RETRY_WAIT", 0)
+    monkeypatch.setattr(core, "CALL_RETRIES", 1)
+    monkeypatch.setattr(core, "CALL_TIMEOUT", 7)
+    seen, it = [], iter(outcomes)
+
+    def run(cmd, **kw):
+        seen.append((cmd, kw))
+        o = next(it)
+        if o == "timeout":
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return subprocess.CompletedProcess(cmd, 0, stdout=o, stderr="")
+
+    monkeypatch.setattr(core.subprocess, "run", run)
+    return seen
+
+
+def test_every_call_has_a_timeout(tmp_path, monkeypatch):
+    seen = calls_with(monkeypatch, tmp_path, [OK])
+    assert core.ask("architect", "hi") == "fine" and seen[0][1]["timeout"] == 7
+
+
+def test_a_timed_out_call_is_repeated_once_in_a_new_session_and_the_run_records_it(tmp_path, monkeypatch):
+    seen = calls_with(monkeypatch, tmp_path, ["timeout", OK])
+    with core.traced("architect", "design"):
+        assert core.ask("architect", "hi") == "fine"
+    first, second = (c[c.index("--session-id") + 1] for c, _ in seen)
+    assert len(seen) == 2 and first != second and core.sessions["architect"] == second
+    names = [r["event"] for r in core.runs("architect", "design")]
+    assert names.count("model_call_failed") == 1 and "model_call_retry" in names and names.count("model_call") == 1
+
+
+def test_a_resumed_conversation_is_resumed_again_not_restarted(tmp_path, monkeypatch):
+    seen = calls_with(monkeypatch, tmp_path, [OK, "timeout", OK])
+    core.ask("architect", "one")
+    core.ask("architect", "two")
+    sid = core.sessions["architect"]
+    assert [("--resume" in c) for c, _ in seen] == [False, True, True] and seen[2][0][seen[2][0].index("--resume") + 1] == sid
+
+
+def test_a_call_that_times_out_every_time_returns_an_error_message_not_a_document(tmp_path, monkeypatch):
+    seen = calls_with(monkeypatch, tmp_path, ["timeout", "timeout"])
+    out = core.ask("architect", "hi")
+    assert len(seen) == 2 and "timed out after 7 seconds" in out and "tried 2 times" in out
+
+
+def test_an_empty_or_unreadable_reply_is_retried_but_a_clear_error_reply_is_not(tmp_path, monkeypatch):
+    seen = calls_with(monkeypatch, tmp_path, ["", "garbled {", OK])
+    monkeypatch.setattr(core, "CALL_RETRIES", 2)
+    assert core.ask("architect", "hi") == "fine" and len(seen) == 3
+    err = json.dumps({"is_error": True, "result": "Credit balance is too low", "usage": {}})
+    seen = calls_with(monkeypatch, tmp_path, [err])
+    assert core.ask("architect", "hi") == "Credit balance is too low" and len(seen) == 1
+
+
+def test_retries_can_be_switched_off(tmp_path, monkeypatch):
+    seen = calls_with(monkeypatch, tmp_path, ["timeout"])
+    monkeypatch.setattr(core, "CALL_RETRIES", 0)
+    out = core.ask("architect", "hi")
+    assert "timed out" in out and len(seen) == 1 and "tried" not in out

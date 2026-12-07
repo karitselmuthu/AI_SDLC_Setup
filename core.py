@@ -121,6 +121,11 @@ def runs(agent=None, step=None):
     return out
 
 
+CALL_TIMEOUT = float(os.environ.get("SDLC_CALL_TIMEOUT") or 1200)  # seconds one model call may take before it is stopped (real calls took up to a few minutes)
+CALL_RETRIES = int(os.environ.get("SDLC_CALL_RETRIES") or 1)  # extra attempts after a timeout or an unreadable reply; a clear error reply is never retried
+RETRY_WAIT = 5  # seconds before an attempt is repeated
+
+
 FRESH = {}  # agent -> True: the next ask() starts a new conversation (set by draft() and repair(), used once)
 RETRY_MODEL = {}  # agent -> model for the next ask() only (a retry may use a stronger model than the first draft)
 
@@ -131,22 +136,38 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
     new = fresh or agent not in sessions
     if fresh:
         sessions[agent] = str(uuid.uuid4())
-    sid = sessions.setdefault(agent, str(uuid.uuid4()))
-    cmd = ["claude", "-p", prompt, "--output-format", "json", *LEAN, "--permission-mode", cfg.get("mode", "default"),
-           "--tools", cfg["tools"], "--disallowedTools", *DENY, "--max-budget-usd", BUDGET,
-           *(["--allowedTools", *[a.format(test=TEST_CMD) for a in cfg["allow"]]] if "allow" in cfg else []),
-           *[x for d in EXTRA_DIRS for x in ("--add-dir", d)],
-           *(["--session-id", sid, "--append-system-prompt", cfg["role"]] if new else ["--resume", sid])]
-    model = ""
-    if model := RETRY_MODEL.pop(agent, "") or os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL"):  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
-        cmd += ["--model", model]
+    sessions.setdefault(agent, str(uuid.uuid4()))
+    model = RETRY_MODEL.pop(agent, "") or os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL") or ""  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
     t0 = time.time()
-    out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL).stdout
-    try:
-        d = json.loads(out)
-    except ValueError:
-        trace("model_call_failed", model=model or "default", secs=round(time.time() - t0, 1), reply=out[:200])
-        return out  # not JSON (an error message): hand it back as before, so the callers' "no usable document" guard still sees it
+    for attempt in range(1 + CALL_RETRIES):
+        if attempt and new:
+            sessions[agent] = str(uuid.uuid4())  # the stopped call may still hold the first session id, so the repeat starts a new session
+        sid = sessions[agent]
+        cmd = ["claude", "-p", prompt, "--output-format", "json", *LEAN, "--permission-mode", cfg.get("mode", "default"),
+               "--tools", cfg["tools"], "--disallowedTools", *DENY, "--max-budget-usd", BUDGET,
+               *(["--allowedTools", *[a.format(test=TEST_CMD) for a in cfg["allow"]]] if "allow" in cfg else []),
+               *[x for d in EXTRA_DIRS for x in ("--add-dir", d)],
+               *(["--session-id", sid, "--append-system-prompt", cfg["role"]] if new else ["--resume", sid]), *(["--model", model] if model else [])]
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=CALL_TIMEOUT).stdout
+            why = ""
+        except subprocess.TimeoutExpired:
+            out, why = f"Error: the model call timed out after {CALL_TIMEOUT:g} seconds.", "timeout"
+        d = None
+        if not why:
+            try:
+                d = json.loads(out)
+            except ValueError:
+                why = "unreadable" if out.strip() else "empty"
+        if d is not None:
+            break
+        trace("model_call_failed", model=model or "default", secs=round(time.time() - t0, 1), reason=why, attempt=attempt + 1, reply=out[:200])
+        audit.log("model_call_failed", agent, " ".join(sys.argv[1:2]) or "-", why, f"attempt {attempt + 1}")
+        if attempt < CALL_RETRIES:
+            trace("model_call_retry", reason=why, wait=RETRY_WAIT)
+            time.sleep(RETRY_WAIT)
+    else:
+        return out + (f" (tried {1 + CALL_RETRIES} times)" if why == "timeout" and CALL_RETRIES else "")  # an error message, handed back as before so the callers' "no usable document" guard still sees it
     record(agent, d, time.time() - t0, model, cfg["role"])
     audit.log("model_call", agent, " ".join(sys.argv[1:2]) or "-", model or "default", f"${d.get('total_cost_usd') or 0:.4f}")
     u = d.get("usage") or {}
