@@ -40,6 +40,9 @@ from review import agent as review_agent  # noqa: E402
 import audit  # noqa: E402
 import chain  # noqa: E402
 import skipplan  # noqa: E402
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import users  # noqa: E402  (web/users.py: sign-in, sessions, the two kinds of user)
+from http.cookies import SimpleCookie  # noqa: E402
 from coder import adapters  # noqa: E402
 
 PROJECTS = pathlib.Path(os.environ.get("SDLC_PROJECTS") or ROOT / "projects")
@@ -467,6 +470,13 @@ def briefs_of(pid, agent, step=None):
         return d / "service" / "briefs"
     inc = load(pid).get("incident")
     return d / "incidents" / inc / "briefs" if inc and (d / "incidents" / inc / "incident.json").exists() else None
+
+
+def me(user):
+    """Who the page is talking to. While no user exists the page is in its older open mode and says how to create the first administrator."""
+    if not users.exists():
+        return dict(auth=False, setup="No users exist, so anyone who can open this page can do everything. Create an administrator: python3 web/users.py add NAME --admin")
+    return dict(auth=True, user=dict(users.public(user), label=users.label(user)) if user else None)
 
 
 def run_records(pid, limit=30):
@@ -1362,9 +1372,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _send(self, code, body, ctype="application/json"):
+    def _send(self, code, body, ctype="application/json", headers=None):
         data = body if isinstance(body, bytes) else (json.dumps(body) if ctype == "application/json" else body).encode()
         self.send_response(code)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Type", ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -1373,7 +1385,33 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _session_token(self):
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", ""))
+            return c["sdlc_session"].value if "sdlc_session" in c else ""
+        except Exception:  # noqa: BLE001  (a damaged cookie is just no cookie)
+            return ""
+
+    def who(self):
+        return "operator" if self.source == "operator" else self.user["name"] if self.user else "page"
+
+    def _login(self, data):
+        try:
+            token = users.login(data.get("username", ""), data.get("password", ""))
+        except ValueError as e:
+            audit.log("login", data.get("username", "")[:40] or "-", "failed", "page", str(e))
+            return self._send(401, {"error": str(e)})
+        u = users.session(token)
+        audit.log("login", u["name"], "signed in", "page", users.label(u))
+        self._send(200, me(u), headers={"Set-Cookie": f"sdlc_session={token}; Path=/; Max-Age={users.SESSION_SECONDS}; HttpOnly; SameSite=Strict"})
+
+    def _need_admin(self):
+        """Everything except answering approval prompts is for administrators once users exist. The operator token (a script on this computer) counts as an administrator."""
+        if users.exists() and self.source != "operator" and not (self.user and self.user["kind"] == "admin"):
+            raise PermissionError("Only an administrator can do this. Your account can approve or send back the prompts of its own agent.")
+
     def _guard(self, post):
+        self.user, self.source = None, "page"
         host = self.headers.get("Host", "")
         name = host.rsplit(":", 1)[0].lower()
         extra = name in EXTRA_HOSTS
@@ -1394,6 +1432,13 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send(403, {"error": "Missing or wrong token. Reload the page."})
                 return False
+        if users.exists():
+            self.user = users.session(self._session_token())
+            path = urlparse(self.path).path
+            open_paths = ("/", "/api/me", "/api/login", "/api/logout")
+            if path.startswith("/api/") and path not in open_paths and not self.user and self.source != "operator":
+                self._send(401, {"error": "Sign in first."})
+                return False
         return True
 
     def do_GET(self):
@@ -1404,6 +1449,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/":
                 html = (ROOT / "web" / "index.html").read_text().replace("__TOKEN__", TOKEN)
                 return self._send(200, html, "text/html")
+            if u.path == "/api/me":
+                return self._send(200, me(self.user))
+            if u.path == "/api/users":
+                self._need_admin()
+                return self._send(200, [users.public(x) for x in users.load()])
             if u.path == "/api/projects":
                 items = project_rows()
                 return self._send(200, items)
@@ -1427,6 +1477,8 @@ class Handler(BaseHTTPRequestHandler):
                 f = base / file
                 return self._send(200, dict(file=file, text=f.read_text(errors="replace") if f.exists() else ""))
             self._send(404, {"error": "Not found."})
+        except PermissionError as e:
+            self._send(403, {"error": str(e)})
         except KeyError as e:
             self._send(404, {"error": str(e).strip("'\"")})
 
@@ -1439,13 +1491,33 @@ class Handler(BaseHTTPRequestHandler):
         try:
             data = json.loads(self.rfile.read(n) or b"{}")
             u = urlparse(self.path).path
+            if u == "/api/login":
+                return self._login(data)
+            if u == "/api/logout":
+                users.logout(self._session_token())
+                return self._send(200, {"ok": True}, headers={"Set-Cookie": "sdlc_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})
+            if u == "/api/users":
+                self._need_admin()
+                made = users.add(data.get("name", ""), data.get("password", ""), data.get("kind") == "admin", data.get("agent") or None)
+                audit.log("user", self.who(), "create", made["name"], f"{made['kind']} {made['agent'] or ''}".strip())
+                return self._send(200, made)
+            m = re.fullmatch(r"/api/users/([^/]+)/(disable|enable|password)", u)
+            if m:
+                self._need_admin()
+                name, what = m.groups()
+                out = users.set_password(name, data.get("password", "")) if what == "password" else users.set_disabled(name, what == "disable")
+                audit.log("user", self.who(), what, name, "")
+                return self._send(200, out)
             if u == "/api/projects":
+                self._need_admin()
                 return self._send(200, create(data))
             m = re.fullmatch(r"/api/projects/([^/]+)/(docs|settings|run|run-everything|respond|stop|handoff-decision|skip|incident|dispositions|rework|release-preview)", u)
             if not m:
                 return self._send(404, {"error": "Not found."})
             pid, act = m.groups()
             pdir(pid)
+            if act != "respond":
+                self._need_admin()  # answering an approval prompt is the only thing an agent user may do
             if act == "docs":
                 return self._send(200, add_doc(pid, data))
             if act == "settings":
@@ -1482,8 +1554,14 @@ class Handler(BaseHTTPRequestHandler):
                 if data["answer"] == "n" and not (data.get("feedback") or "").strip():
                     raise ValueError("Say what should change when you send a draft back.")
                 role = (run.pending or {}).get("role", "")
-                run.respond(data["answer"], data.get("feedback") or "", self.source, data.get("approver") or "")
-                record_answer(pid, run, role, data["answer"], self.source, data.get("approver") or "")
+                if users.exists() and self.source != "operator":
+                    if not users.can_approve(self.user, run.agent):
+                        raise PermissionError(f"Your account ({users.label(self.user)}) can only answer prompts of its own agent, not the {run.agent} agent's.")
+                    declared = self.user["name"]  # proven by the sign-in, not typed
+                else:
+                    declared = data.get("approver") or ""
+                run.respond(data["answer"], data.get("feedback") or "", self.source, declared)
+                record_answer(pid, run, role, data["answer"], self.source, declared)
                 return self._send(200, {"ok": True})
             if act == "stop":
                 MANAGER.everything.pop(pid, None)
@@ -1493,6 +1571,8 @@ class Handler(BaseHTTPRequestHandler):
                     q.stop()
                 return self._send(200, {"ok": True})
             return self._send(200, handoff_decision(pid, data))
+        except PermissionError as e:
+            self._send(403, {"error": str(e)})
         except KeyError as e:
             self._send(404, {"error": str(e).strip("'\"")})
         except (ValueError, OSError, json.JSONDecodeError) as e:

@@ -203,6 +203,10 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
 .toast{background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:10px;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.2);transition:opacity .3s,transform .3s}
 .toast.error{background:var(--bad);color:var(--okInk)}.toast.ok{background:var(--ok);color:var(--okInk)}
 .toast.out{opacity:0;transform:translateY(8px)}
+.agentuser #newBtn,.agentuser #everyCard,.agentuser #setup,.agentuser #hideBtn,.agentuser #usersBtn{display:none!important}
+#loginView{position:fixed;inset:0;background:var(--bg,#f6f7f9);display:flex;align-items:center;justify-content:center;z-index:50}
+#loginView form{background:var(--card,#fff);border:1px solid var(--line,#d9dde3);border-radius:14px;padding:26px;min-width:min(380px,92vw);display:flex;flex-direction:column;gap:10px}
+#whoBox{margin-left:auto;display:flex;gap:10px;align-items:center;font-size:13px}
 </style>
 </head>
 <body>
@@ -210,7 +214,19 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
   <div class="brand"><span class="logo">AI</span>AI SDLC Tracker</div>
   <span class="hint">Nothing is approved until a person approves it.</span>
   <span id="hdrStatus" role="status" aria-live="polite"></span>
+  <span id="whoBox"></span>
 </header>
+<div id="loginView" hidden>
+  <form id="loginForm" autocomplete="on"><b style="font-size:18px">Sign in</b><div class="muted" id="loginNote">Use the account an administrator created for you.</div>
+    <label>User name<input id="luser" autocomplete="username" required></label><label>Password<input id="lpass" type="password" autocomplete="current-password" required></label>
+    <div class="err" id="lerr"></div><button class="primary" type="submit">Sign in</button></form>
+</div>
+<dialog id="usersDlg"><div class="dlg-head"><b>Users</b><button id="usersClose">Close</button></div><div style="padding:14px;max-width:min(720px,94vw)">
+  <div class="muted" style="margin-bottom:8px">An administrator may do everything. An approver belongs to one agent and may only approve or send back that agent's prompts.</div>
+  <div id="usersBody"></div>
+  <form id="userForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:12px"><label>Name<input id="unName" required></label><label>Password (10+ characters)<input id="unPass" type="password" autocomplete="new-password" required></label>
+    <label>Kind<select id="unKind"><option value="admin">Administrator</option><option value="triage">Work Intake approver</option><option value="architect">Architect approver</option><option value="coder">Coder approver</option><option value="qa">QA approver</option><option value="review">Review approver</option><option value="release">Release approver</option><option value="sre">SRE approver</option></select></label>
+    <button class="primary" type="submit">Create user</button></form><div class="err" id="unErr"></div></div></dialog>
 
 <div class="layout">
 <aside class="side" aria-label="Projects">
@@ -308,7 +324,24 @@ const TOKEN="__TOKEN__";
 let openAgent=null, cur=null, view=null, needKey="", handKey="", setupFor=null;
 const $=id=>document.getElementById(id);
 function h(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==="class")e.className=v;else if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else if(v!==false&&v!=null)e.setAttribute(k,v===true?"":v)}for(const c of kids.flat(Infinity))e.append(c?.nodeType?c:document.createTextNode(c??""));return e}
-async function api(method,path,body){const r=await fetch(path,{method,headers:{"Content-Type":"application/json","X-Token":TOKEN},body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({error:"Bad reply"}));if(!r.ok)throw new Error(j.error||r.statusText);return j}
+let me=null;
+function showLogin(note){$("loginView").hidden=false;if(note)$("loginNote").textContent=note}
+async function api(method,path,body){const r=await fetch(path,{method,headers:{"Content-Type":"application/json","X-Token":TOKEN},body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({error:"Bad reply"}));if(r.status===401&&path!=="/api/login"){showLogin("Sign in to continue.");throw new Error("Sign in first.")}if(!r.ok)throw new Error(j.error||r.statusText);return j}
+async function boot(){try{me=await api("GET","/api/me")}catch(e){return}
+ const who=$("whoBox");who.replaceChildren();
+ if(!me.auth){who.append(h("span",{class:"muted",title:me.setup,style:"color:var(--warn)"},"Open mode: no users yet. "+me.setup));return}
+ if(!me.user){showLogin();return}
+ document.body.classList.toggle("agentuser",me.user.kind!=="admin");if(me.user.kind!=="admin"&&location.hash==="#new")showHome();
+ who.append(h("span",{},"Signed in as ",h("b",{},me.user.name)," · ",me.user.label),...(me.user.kind==="admin"?[h("button",{class:"ghost sm",id:"usersBtn",onclick:openUsers},"Users")]:[]),h("button",{class:"ghost sm",onclick:async()=>{try{await api("POST","/api/logout",{})}catch(_){}location.reload()}},"Sign out"))}
+$("loginForm").onsubmit=async ev=>{ev.preventDefault();$("lerr").textContent="";try{await api("POST","/api/login",{username:$("luser").value.trim(),password:$("lpass").value});location.reload()}catch(e){$("lerr").textContent=e.message}};
+async function openUsers(){$("unErr").textContent="";try{const us=await api("GET","/api/users");
+ $("usersBody").replaceChildren(h("table",{class:"usage"},h("tr",{},...["Name","Kind","Status",""].map(x=>h("th",{},x))),...us.map(u=>h("tr",{},h("td",{},u.name),h("td",{},u.kind==="admin"?"Administrator":u.agent+" approver"),h("td",{},u.disabled?"disabled":"enabled"),
+  h("td",{},h("button",{class:"ghost sm",onclick:async()=>{try{await api("POST",`/api/users/${encodeURIComponent(u.name)}/${u.disabled?"enable":"disable"}`,{});openUsers()}catch(e){$("unErr").textContent=e.message}}},u.disabled?"Enable":"Disable"),
+   h("button",{class:"ghost sm",style:"margin-left:6px",onclick:async()=>{const pw=prompt("New password for "+u.name+" (10+ characters)");if(!pw)return;try{await api("POST",`/api/users/${encodeURIComponent(u.name)}/password`,{password:pw});toast("Password changed.","ok")}catch(e){$("unErr").textContent=e.message}}},"New password"))))));
+ if(!$("usersDlg").open)$("usersDlg").showModal()}catch(e){toast(e.message,"error")}}
+$("usersClose").onclick=()=>$("usersDlg").close();
+$("userForm").onsubmit=async ev=>{ev.preventDefault();$("unErr").textContent="";const k=$("unKind").value;try{await api("POST","/api/users",{name:$("unName").value.trim(),password:$("unPass").value,kind:k==="admin"?"admin":"agent",agent:k==="admin"?null:k});$("unName").value=$("unPass").value="";openUsers()}catch(e){$("unErr").textContent=e.message}};
+boot();
 function toast(msg,kind="info",ms=5000){const t=h("div",{class:"toast "+kind,role:"status"},msg);$("toasts").append(t);setTimeout(()=>t.classList.add("out"),ms);setTimeout(()=>t.remove(),ms+400)}
 const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 function md(src){const lines=esc(src||"").split("\n"),out=[];let i=0;const inl=t=>t.replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>");
