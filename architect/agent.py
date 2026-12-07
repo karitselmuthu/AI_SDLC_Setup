@@ -182,7 +182,7 @@ def run_step(name, files):
         if gap := "\n".join(filter(None, gaps)):  # one automatic repair pass; the human still sees what comes out
             text = core.repair(ask, "architect", name, task, note, text, gap)
             if left := CHECKS.get(name, lambda *_: "")(briefs, text):
-                print("STILL WRONG after the repair pass. Send it back with feedback before approving:", left[:300].replace("\n", " "))
+                core.still_wrong(left)
         out.write_text(text)
         if flags:
             print("WARNING: instruction-like text in the source documents (treated as data):\n  " + "\n  ".join(flags))
@@ -198,6 +198,7 @@ def run_step(name, files):
 def signoff(briefs, name, out, reviewer):
     """Every named reviewer approves this exact draft, one by one, and each approval is logged (the ledger step 11
     relies on). One 'n' sends it back. Approval lives here, in code a source document cannot reach."""
+    core.completion(name, out)
     for role in [reviewer] if isinstance(reviewer, str) else reviewer:
         if not approve(role):
             return False
@@ -223,4 +224,5 @@ if __name__ == "__main__":
     cmd, *files = sys.argv[1:] or [""]
     if cmd not in STEPS:
         sys.exit(__doc__ + "Steps: " + ", ".join(STEPS))
-    run_step(cmd, files)
+    with core.traced("architect", cmd, files):
+        run_step(cmd, files)

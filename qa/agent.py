@@ -365,7 +365,7 @@ def run_step(name, files, repo=None):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))
             text = C.need_document(name, core.repair(ask, "qa", name, head, note, text, gap))
             if left := (CHECKS[name](briefs, text, repo, ticket) if name in NEEDS_TICKET else CHECKS[name](briefs, text, repo)):
-                print("STILL WRONG after the repair pass. Send it back with feedback before approving:", left[:300].replace("\n", " "))
+                core.still_wrong(left)
         if name == "usecases":
             text = text.rstrip() + "\n" + usecase_summary(text, repo)
         out.write_text(text)
@@ -573,11 +573,12 @@ if __name__ == "__main__":
     cmd, *files = args or [""]
     if cmd not in STEPS:
         sys.exit(__doc__ + "Steps: " + ", ".join(STEPS))
-    if cmd == "automate":
-        run_automate(repo or sys.exit("automate: pass --repo PATH"))
-    elif cmd == "execute":
-        run_execute(repo or sys.exit("execute: pass --repo PATH"), checks)
-    elif cmd == "recommend":
-        run_recommend()
-    else:
-        run_step(cmd, files, repo)
+    with core.traced("qa", cmd, files):
+        if cmd == "automate":
+            run_automate(repo or sys.exit("automate: pass --repo PATH"))
+        elif cmd == "execute":
+            run_execute(repo or sys.exit("execute: pass --repo PATH"), checks)
+        elif cmd == "recommend":
+            run_recommend()
+        else:
+            run_step(cmd, files, repo)

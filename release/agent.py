@@ -476,7 +476,7 @@ def run_step(name, files, repo=None, aws_file=None):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))
             text = with_aws(C.need_document(name, core.repair(ask, "release", name, head, note, text, gap), "Status"), prof, briefs)
             if left := CHECKS[name](briefs, text, None, source):
-                print("STILL WRONG after the repair pass. Send it back with feedback before approving:", left[:300].replace("\n", " "))
+                core.still_wrong(left)
         if name == "plan":
             n = len(list((briefs / "history").glob("release-plan.*.md"))) + 1 if (briefs / "history").exists() else 1
             text = re.sub(r"(?ms)^## Version\n.*?(?=^## |\Z)", "", text).rstrip() + f"\n\n## Version\nPlan version {n}. Set by the system; any edit is a new version and needs new approvals.\n"
@@ -869,6 +869,7 @@ if __name__ == "__main__":
     cmd, *files = args or [""]
     if cmd not in STEPS:
         sys.exit(__doc__ + "Steps: " + ", ".join(STEPS))
-    runs = dict(readiness=lambda: run_readiness(repo), close=run_close, provenance=lambda: run_provenance(repo), config=lambda: run_config(repo), promote=lambda: run_promote(repo, "--dry-run" in sys.argv),
-                monitor=lambda: run_monitor(repo), rollback=lambda: run_rollback(manual, repo))
-    runs[cmd]() if cmd in runs else run_step(cmd, files, repo, aws_file)
+    with core.traced("release", cmd, files):
+        runs = dict(readiness=lambda: run_readiness(repo), close=run_close, provenance=lambda: run_provenance(repo), config=lambda: run_config(repo), promote=lambda: run_promote(repo, "--dry-run" in sys.argv),
+                    monitor=lambda: run_monitor(repo), rollback=lambda: run_rollback(manual, repo))
+        runs[cmd]() if cmd in runs else run_step(cmd, files, repo, aws_file)

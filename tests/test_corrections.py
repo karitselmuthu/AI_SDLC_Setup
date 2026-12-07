@@ -217,7 +217,7 @@ def test_work_intake_records_a_run_when_started_from_the_command_line(tmp_path):
     (tmp_path / "ws").mkdir()
     r = subprocess.run(["python3", str(__import__("pathlib").Path(core.__file__).parent / "triage" / "agent.py"), "import", str(f)], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
     rows = [json.loads(x) for x in (tmp_path / "ws" / "runs.jsonl").read_text().splitlines()]
-    assert [x["event"] for x in rows] == ["start", "approval_requested", "end"] and rows[-1]["outcome"].startswith("error: EOFError") and rows[0]["agent"] == "triage" and rows[0]["inputs"][0]["sha256"], r.stderr[-300:]
+    assert [x["event"] for x in rows] == ["start", "completion", "approval_requested", "end"] and rows[1]["met"] is True and rows[-1]["outcome"].startswith("error: EOFError") and rows[0]["agent"] == "triage" and rows[0]["inputs"][0]["sha256"], r.stderr[-300:]
 
 
 # ---- timeout and retry on a model call ----------------------------------------------------------------------------------------------------------------
@@ -338,3 +338,86 @@ def test_the_limit_can_be_set_for_all_agents_or_for_one(monkeypatch):
     monkeypatch.setenv("SDLC_RUN_BUDGET_USD_QA", "0")
     monkeypatch.setenv("SDLC_RUN_BUDGET_USD_CODER", "40")
     assert core.run_budget("qa") == 0 and core.run_budget("coder-edit") == 40
+
+
+# ---- every agent writes the record; completion; call limit; prompt version ----------------------------------------------------------------------------
+
+import pathlib  # noqa: E402
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("agent_name,step", [("architect", "qualify"), ("coder", "plan"), ("qa", "scope"), ("review", "context"), ("release", "request"), ("sre", "context"), ("triage", "import")])
+def test_every_agent_records_a_run_from_the_command_line(tmp_path, agent_name, step):
+    """Each agent is started in an empty workspace, so its gate stops it before any model call; the record still shows the start and why it stopped."""
+    env = dict(__import__("os").environ, SDLC_WORKSPACE=str(tmp_path), SDLC_RUNS_LOG=str(tmp_path / "runs.jsonl"))
+    subprocess.run(["python3", str(pathlib.Path(core.__file__).parent / agent_name / "agent.py"), step], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
+    rows = [json.loads(x) for x in (tmp_path / "runs.jsonl").read_text().splitlines()]
+    assert [r["event"] for r in rows] == ["start", "end"] and rows[0]["agent"] == agent_name and rows[0]["step"] == step
+    assert rows[-1]["outcome"].startswith("stopped:") and rows[0]["prompt_version"] and rows[0]["limits"]["usd"] > 0 and rows[0]["limits"]["calls"] > 0
+
+
+def test_the_start_event_names_the_prompt_version_and_it_changes_with_the_prompt(tmp_path, monkeypatch):
+    a = core.prompt_version("architect")
+    assert len(a) == 12 and a != core.prompt_version("qa") and a == core.prompt_version("architect")
+    monkeypatch.setattr(core, "ROOT", tmp_path)
+    (tmp_path / "docs" / "architect").mkdir(parents=True)
+    (tmp_path / "docs" / "architect" / "x.md").write_text("one")
+    v1 = core.prompt_version("architect")
+    (tmp_path / "docs" / "architect" / "x.md").write_text("two")
+    assert core.prompt_version("architect") != v1
+
+
+def test_completion_records_met_the_output_hash_and_the_template_headings_the_document_lacks(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "ROOT", tmp_path)
+    (tmp_path / "docs" / "architect").mkdir(parents=True)
+    (tmp_path / "docs" / "architect" / "design.md").write_text("# T\n## Business problem\n## Risks\n## Cost\n")
+    doc = tmp_path / "out.md"
+    doc.write_text("## Business problem\nx\n## cost\ny\n")
+    with core.traced("architect", "design"):
+        core.completion("design", doc)
+        core.still_wrong("R-002 is missing")
+        core.completion("design", doc)
+    first, second = [r for r in core.runs("architect", "design") if r["event"] == "completion"]
+    assert first["met"] is True and first["sections_missing"] == ["risks"] and first["output"]["file"] == "out.md" and len(first["output"]["sha256"]) == 16
+    assert second["met"] is False and second["unmet"] == ["R-002 is missing"]
+
+
+def test_a_missing_or_empty_document_is_not_met(tmp_path):
+    with core.traced("qa", "scope"):
+        core.completion("scope", tmp_path / "nothing.md")
+    assert [r for r in core.runs("qa", "scope") if r["event"] == "completion"][0]["unmet"] == ["the document is missing or empty"]
+
+
+def test_a_redraft_clears_what_was_unmet(tmp_path):
+    with core.traced("qa", "scope"):
+        core.still_wrong("x")
+        core.draft(Recorder(["NEW"]), "qa", "scope", "T", "\n\nHuman feedback: y", "OLD")
+        assert core.RUN["unmet"] == []
+
+
+def test_a_step_stops_after_its_limit_of_model_calls_even_when_each_call_is_cheap(tmp_path, monkeypatch):
+    seen = calls_with(monkeypatch, tmp_path, [OK, OK, OK])
+    monkeypatch.setenv("SDLC_RUN_MAX_CALLS", "2")
+    with core.traced("architect", "design"):
+        assert core.ask("architect", "a") == "fine" and core.ask("architect", "b") == "fine"
+        out = core.ask("architect", "c")
+    assert len(seen) == 2 and "2 model calls, its limit of 2" in out and "run_calls_stop" in [r["event"] for r in core.runs("architect", "design")]
+
+
+def test_the_wait_between_attempts_grows(tmp_path, monkeypatch):
+    calls_with(monkeypatch, tmp_path, ["timeout", "timeout", "timeout"])
+    monkeypatch.setattr(core, "CALL_RETRIES", 2)
+    monkeypatch.setattr(core, "RETRY_WAIT", 5)
+    waits = []
+    monkeypatch.setattr(core.time, "sleep", waits.append)
+    core.ask("architect", "hi")
+    assert waits == [5, 10]
+
+
+def test_the_model_call_event_names_the_tool_policy_that_applied(tmp_path, monkeypatch):
+    calls_with(monkeypatch, tmp_path, [OK])
+    with core.traced("architect", "design"):
+        core.ask("architect", "hi")
+    call = [r for r in core.runs("architect", "design") if r["event"] == "model_call"][0]
+    assert call["tools"] == core.AGENTS["architect"]["tools"] and len(call["policy"]) == 10

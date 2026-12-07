@@ -88,10 +88,11 @@ class traced:
 
     def __enter__(self):
         RUN.clear()
-        SPENT["usd"] = 0.0
-        RUN.update(id=uuid.uuid4().hex[:12], agent=self.agent, step=self.step, t0=time.time())
+        SPENT.update(usd=0.0, calls=0)
+        RUN.update(id=uuid.uuid4().hex[:12], agent=self.agent, step=self.step, t0=time.time(), unmet=[])
         flags = flagged(self.files)
-        trace("start", inputs=[describe_input(f) for f in self.files], instruction_like_lines=len(flags), examples=flags[:3], argv=sys.argv[1:])
+        trace("start", prompt_version=prompt_version(self.agent), model=os.environ.get(f"SDLC_MODEL_{self.agent.upper()}") or os.environ.get("SDLC_MODEL") or "default",
+              limits=dict(usd=run_budget(self.agent), calls=int(os.environ.get("SDLC_RUN_MAX_CALLS") or RUN_MAX_CALLS), call_timeout=CALL_TIMEOUT), inputs=[describe_input(f) for f in self.files], instruction_like_lines=len(flags), examples=flags[:3], argv=sys.argv[1:])
         return RUN["id"]
 
     def __exit__(self, kind, exc, tb):
@@ -104,6 +105,41 @@ class traced:
         trace("end", outcome=outcome, secs=round(time.time() - RUN["t0"], 1))
         RUN.clear()
         return False
+
+
+def prompt_version(agent):
+    """A short hash of the agent's prompt files, so a change of prompt shows up in the record and in the evaluation results."""
+    h = hashlib.sha256()
+    for f in sorted((ROOT / "docs" / agent).glob("*.md")):
+        h.update(f.name.encode() + f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+def headings(text):
+    return [h.strip().lower() for h in re.findall(r"(?m)^#{2,3} +(.+?)\s*$", text)]
+
+
+def still_wrong(left):
+    """What a step prints when the draft still fails its checks after the one repair; also noted so the completion record says the step is not met."""
+    print("STILL WRONG after the repair pass. Send it back with feedback before approving:", str(left)[:300].replace("\n", " "))
+    if RUN:
+        RUN.setdefault("unmet", []).append(" ".join(str(left).split())[:300])
+
+
+def completion(step, out):
+    """Recorded before the person decides: is the document there, did it pass its checks (met), and which headings of the step's template it lacks (information only)."""
+    if not RUN:
+        return
+    p = pathlib.Path(out)
+    text = p.read_text(errors="replace") if p.exists() else ""
+    tpl = ROOT / "docs" / RUN["agent"] / f"{step}.md"
+    have = set(headings(text))
+    missing = [h for h in headings(tpl.read_text(errors="replace")) if h not in have] if tpl.exists() else []
+    unmet = list(RUN.get("unmet", []))
+    if not text.strip():
+        unmet.append("the document is missing or empty")
+    trace("completion", of=step, met=not unmet, unmet=unmet, sections_missing=missing[:8],
+          output=dict(file=p.name, sha256=hashlib.sha256(text.encode()).hexdigest()[:16], bytes=len(text.encode())))
 
 
 def runs(agent=None, step=None):
@@ -139,7 +175,9 @@ def run_budget(agent):
     return CODER_RUN_BUDGET if agent.startswith("coder") else RUN_BUDGET
 
 
-SPENT = {"usd": 0.0}  # what this process (one step run) has spent so far; reset when a traced run opens
+RUN_MAX_CALLS = 80  # model calls one step run may make (SDLC_RUN_MAX_CALLS overrides, 0 means no limit); a loop that keeps asking is stopped even when each call is cheap
+ROOT = pathlib.Path(__file__).resolve().parent
+SPENT = {"usd": 0.0, "calls": 0}  # what this process (one step run) has spent so far; reset when a traced run opens
 
 
 FRESH = {}  # agent -> True: the next ask() starts a new conversation (set by draft() and repair(), used once)
@@ -152,6 +190,12 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
     new = fresh or agent not in sessions
     if fresh:
         sessions[agent] = str(uuid.uuid4())
+    if (cap := int(os.environ.get("SDLC_RUN_MAX_CALLS") or RUN_MAX_CALLS)) and SPENT["calls"] >= cap:
+        trace("run_calls_stop", calls=SPENT["calls"], limit=cap)
+        audit.log("run_calls_stop", agent, " ".join(sys.argv[1:2]) or "-", f"{SPENT['calls']} calls", f"limit {cap}")
+        FRESH.pop(agent, None)
+        RETRY_MODEL.pop(agent, None)
+        return f"Error: this step has made {SPENT['calls']} model calls, its limit of {cap} (SDLC_RUN_MAX_CALLS). No further model calls are made. A person decides whether to raise the limit and run the step again."
     if (limit := run_budget(agent)) and SPENT["usd"] >= limit:
         trace("run_budget_stop", spent=round(SPENT["usd"], 4), limit=limit)
         audit.log("run_budget_stop", agent, " ".join(sys.argv[1:2]) or "-", f"${SPENT['usd']:.2f}", f"limit ${limit:g}")
@@ -187,14 +231,16 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
         audit.log("model_call_failed", agent, " ".join(sys.argv[1:2]) or "-", why, f"attempt {attempt + 1}")
         if attempt < CALL_RETRIES:
             trace("model_call_retry", reason=why, wait=RETRY_WAIT)
-            time.sleep(RETRY_WAIT)
+            time.sleep(RETRY_WAIT * 2 ** attempt)  # 5 s, then 10 s, then 20 s
     else:
         return out + (f" (tried {1 + CALL_RETRIES} times)" if why == "timeout" and CALL_RETRIES else "")  # an error message, handed back as before so the callers' "no usable document" guard still sees it
     SPENT["usd"] += d.get("total_cost_usd") or 0
+    SPENT["calls"] += 1
     record(agent, d, time.time() - t0, model, cfg["role"])
     audit.log("model_call", agent, " ".join(sys.argv[1:2]) or "-", model or "default", f"${d.get('total_cost_usd') or 0:.4f}")
     u = d.get("usage") or {}
     trace("model_call", model=model or "default", session="fresh" if fresh else "new" if new else "continued", usd=round(d.get("total_cost_usd") or 0, 4), secs=round(time.time() - t0, 1),
+          tools=cfg["tools"], policy=hashlib.sha256(json.dumps([cfg["tools"], DENY, cfg.get("allow", [])]).encode()).hexdigest()[:10],
           tokens_in=u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0), tokens_out=u.get("output_tokens", 0), turns=d.get("num_turns"))
     return d.get("result") or ""
 
@@ -260,6 +306,8 @@ def draft(ask_fn, agent, step, prompt, note="", previous=""):
     if not (note and previous):
         return ask_fn(agent, prompt + block + note)
     FRESH[agent] = True
+    if RUN:
+        RUN["unmet"] = []
     try:
         return ask_fn(agent, prompt + block + "\n\nThe previous draft, which was sent back:\n---\n" + previous + "\n---" + note)
     finally:

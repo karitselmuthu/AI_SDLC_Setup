@@ -413,7 +413,7 @@ def run_step(name, files, incident=None):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))
             text = C.need_document(name, core.repair(ask, "sre", name, head, note, text, gap), "Status")
             if left := CHECKS[name](briefs, text, source):
-                print("STILL WRONG after the repair pass. Send it back with feedback before approving:", left[:300].replace("\n", " "))
+                core.still_wrong(left)
         if name == "context":
             text = re.sub(r"(?ms)^## Documentation gaps found by the system\n.*?(?=^## |\Z)", "", text).rstrip() + "\n\n" + computed_gaps(text, [d.name for d in docs]) + "\n"
         if name == "review":
@@ -769,6 +769,7 @@ if __name__ == "__main__":
         sys.exit(0)
     if cmd not in STEPS:
         sys.exit(__doc__ + "Steps: " + ", ".join(STEPS) + "\nIncidents: incident open TITLE | list | pin")
-    runs = dict(health=lambda: run_health(metrics, events, logs, float(max_age or 15)), risks=run_risks, remediate=lambda: run_remediate(acts, policy, allow, cwd, inc),
-                recovery=lambda: run_recovery(metrics, events, logs, float(max_age) if max_age else None, inc))
-    runs[cmd]() if cmd in runs else run_step(cmd, files, inc)
+    with core.traced("sre", cmd, files):
+        runs = dict(health=lambda: run_health(metrics, events, logs, float(max_age or 15)), risks=run_risks, remediate=lambda: run_remediate(acts, policy, allow, cwd, inc),
+                    recovery=lambda: run_recovery(metrics, events, logs, float(max_age) if max_age else None, inc))
+        runs[cmd]() if cmd in runs else run_step(cmd, files, inc)

@@ -233,6 +233,7 @@ CHECKS = {"understand": lambda briefs, text, repo: "\n".join(filter(None, [uncov
 
 def signoff(briefs, name, out, reviewers):
     """Every named reviewer approves this exact draft, one by one, and each approval is logged. One 'n' sends it back."""
+    core.completion(name, out)
     for role in reviewers:
         if not approve(role):
             return False
@@ -702,7 +703,7 @@ def run_step(name, files, repo=None):
         if gap := "\n".join(filter(None, gaps)):  # one automatic repair pass; the human still sees what comes out
             text = need_document(name, core.repair(ask, "coder", name, task, note, text, gap))
             if left := CHECKS[name](briefs, text, repo):
-                print("STILL WRONG after the repair pass. Send it back with feedback before approving:", left[:300].replace("\n", " "))
+                core.still_wrong(left)
         out.write_text(text)
         if flags:
             print("WARNING: instruction-like text in the supplied documents (treated as data):\n  " + "\n  ".join(flags))
@@ -1145,15 +1146,16 @@ if __name__ == "__main__":
     cmd, *files = args or [""]
     if cmd not in STEPS:
         sys.exit(__doc__ + "Steps: " + ", ".join(STEPS))
-    if cmd == "implement":
-        run_implement(repo)
-    elif cmd == "tests":
-        run_tests(repo, checks)
-    elif cmd == "review":
-        run_review(repo)
-    elif cmd == "pr":
-        run_pr(repo)
-    elif cmd == "handoff":
-        run_handoff(repo, not no_decision)
-    else:
-        run_step(cmd, files, repo)
+    with core.traced("coder", cmd, files):
+        if cmd == "implement":
+            run_implement(repo)
+        elif cmd == "tests":
+            run_tests(repo, checks)
+        elif cmd == "review":
+            run_review(repo)
+        elif cmd == "pr":
+            run_pr(repo)
+        elif cmd == "handoff":
+            run_handoff(repo, not no_decision)
+        else:
+            run_step(cmd, files, repo)
