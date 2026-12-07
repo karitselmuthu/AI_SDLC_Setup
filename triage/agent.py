@@ -320,4 +320,5 @@ if __name__ == "__main__":
     cmd, *files = args or [""]
     if cmd not in STEPS:
         sys.exit(__doc__ + "Steps: " + ", ".join(STEPS))
-    {"import": lambda: run_import(files, sre), "readiness": run_readiness, "prioritize": run_prioritize, "scope": run_scope}[cmd]()
+    with core.traced("triage", cmd, [*files, *([sre] if sre else [])]):
+        {"import": lambda: run_import(files, sre), "readiness": run_readiness, "prioritize": run_prioritize, "scope": run_scope}[cmd]()

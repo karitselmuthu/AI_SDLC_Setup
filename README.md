@@ -203,6 +203,14 @@ Not covered: the Coder's implementation edits and QA's test-writing loop (those 
 
 **What was measured (Haiku, real calls, about USD 0.10).** The CLI keeps a continued conversation and starts an independent one when asked (a code word given in one conversation was remembered when continued and unknown in a fresh one). To compare the old and new repair, `SDLC_LEGACY_REPAIR=1` restores the old behaviour. Six real runs of two steps (the Architect design step at 30 and at 120 requirements, and the Release plan with the old prompt) produced **no first-draft failure at all**, so the repair path never ran and **the benefit is not measured**. It would need failures that happen naturally, for example a full run over several projects. What is verified is the mechanism, by tests.
 
+### Run record (gap work from the architecture review, first slice)
+
+A senior review compared the SDLC flow with a universal agent diagram (input, reasoning, plan, act, memory, guardrails, observability) and found a missing shared layer. Checked against the code, several parts already exist in `core.py` (tool allowlist and deny rules on every call, the approvals ledger, a cost cap per call, the audit log, the input scan, and the corrections log above). What was missing was a **per-run trace**.
+
+`core.traced(agent, step, files)` wraps a step. While it is open, `runs.jsonl` (beside `usage.jsonl`, not pushed) gets one line per event, all sharing a run id: `start` (every input with its sha256, size and trust label, and the instruction-like lines found), `model_call` (model, session new/continued/fresh, tokens in and out, USD, seconds, turns), `model_call_failed`, `check_failed`, `repair`, `repair_refused`, `human_feedback`, `approval_requested`, `approval_asked` (with the answer) and `end` (completed, stopped with the reason, or error). Outside a traced run nothing is recorded, and recording never breaks a run. `core.runs(agent, step)` reads it back.
+
+So far **only Work Intake** is wrapped (its four steps). The other six agents, the page display of the record, a timeout and retry on model calls, a cost cap per run, and declared completion criteria are not done yet. Memory beyond the corrections log and a shared tool registry are deliberately not planned: the allowlist already enforces what a registry would.
+
 ### Audit log
 
 Everything that matters is appended to one log, `audit.jsonl` (in `SDLC_WORKSPACE`, so `projects/<id>/audit.jsonl` for the web page; git-ignored): model calls

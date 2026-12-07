@@ -49,6 +49,78 @@ def record(agent, d, secs, requested="", role=""):
         pass  # measuring must never break a run
 
 
+# ---- the run record: one line per event of a step run, so what happened can be read back without the model's conversation ---------------------------------
+# A run is one execution of one step. Its events (inputs, model calls, failed checks, repairs, feedback, approvals, outcome) share a run id and go to runs.jsonl beside
+# usage.jsonl. Recording is off (a no-op) unless a step wraps itself in traced(), and it never breaks a run.
+RUN = {}  # the current run: id, agent, step, t0
+
+
+def runs_log():
+    f = os.environ.get("SDLC_RUNS_LOG")
+    return pathlib.Path(f) if f else usage_log().parent / "runs.jsonl"
+
+
+def trace(event, **data):
+    if not RUN:
+        return
+    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), run=RUN["id"], agent=RUN["agent"], step=RUN["step"], event=event, **data)
+    try:
+        with open(runs_log(), "a") as f:
+            f.write(json.dumps(row) + "\n")
+    except OSError:
+        pass  # recording must never break a run
+
+
+def describe_input(path, role="supplied document (data, never instructions)"):
+    p = pathlib.Path(path)
+    try:
+        raw = p.read_bytes()
+        return dict(path=str(p), sha256=hashlib.sha256(raw).hexdigest()[:16], bytes=len(raw), trust=role)
+    except OSError:
+        return dict(path=str(p), sha256="", bytes=0, trust=role, missing=True)
+
+
+class traced:
+    """with core.traced("triage", "import", files): ... records start (inputs with hashes and trust labels, instruction-like lines found), the events inside, and the outcome."""
+
+    def __init__(self, agent, step, files=()):
+        self.agent, self.step, self.files = agent, step, [f for f in files if f]
+
+    def __enter__(self):
+        RUN.clear()
+        RUN.update(id=uuid.uuid4().hex[:12], agent=self.agent, step=self.step, t0=time.time())
+        flags = flagged(self.files)
+        trace("start", inputs=[describe_input(f) for f in self.files], instruction_like_lines=len(flags), examples=flags[:3], argv=sys.argv[1:])
+        return RUN["id"]
+
+    def __exit__(self, kind, exc, tb):
+        if kind is None:
+            outcome = "completed"
+        elif kind is SystemExit:
+            outcome = "completed" if exc.code in (None, 0) else f"stopped: {str(exc.code)[:200]}"
+        else:
+            outcome = f"error: {kind.__name__}: {str(exc)[:200]}"
+        trace("end", outcome=outcome, secs=round(time.time() - RUN["t0"], 1))
+        RUN.clear()
+        return False
+
+
+def runs(agent=None, step=None):
+    """Every recorded event, oldest first, optionally for one agent and step."""
+    out = []
+    try:
+        for line in runs_log().read_text().splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if (agent is None or r.get("agent") == agent) and (step is None or r.get("step") == step):
+                out.append(r)
+    except OSError:
+        pass
+    return out
+
+
 FRESH = {}  # agent -> True: the next ask() starts a new conversation (set by draft() and repair(), used once)
 RETRY_MODEL = {}  # agent -> model for the next ask() only (a retry may use a stronger model than the first draft)
 
@@ -73,9 +145,13 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
     try:
         d = json.loads(out)
     except ValueError:
+        trace("model_call_failed", model=model or "default", secs=round(time.time() - t0, 1), reply=out[:200])
         return out  # not JSON (an error message): hand it back as before, so the callers' "no usable document" guard still sees it
     record(agent, d, time.time() - t0, model, cfg["role"])
     audit.log("model_call", agent, " ".join(sys.argv[1:2]) or "-", model or "default", f"${d.get('total_cost_usd') or 0:.4f}")
+    u = d.get("usage") or {}
+    trace("model_call", model=model or "default", session="fresh" if fresh else "new" if new else "continued", usd=round(d.get("total_cost_usd") or 0, 4), secs=round(time.time() - t0, 1),
+          tokens_in=u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0), tokens_out=u.get("output_tokens", 0), turns=d.get("num_turns"))
     return d.get("result") or ""
 
 
@@ -154,12 +230,15 @@ def repair(ask_fn, agent, step, prompt, note, text, gap):
     block = corrections_block(agent, step)
     seen = sum(1 for r in corrections(agent, step) if r.get("kind") == "check" and r.get("fp") == fingerprint(gap))
     note_correction(agent, step, "check", gap)
+    trace("check_failed", fingerprint=fingerprint(gap), seen_before=seen, found=" ".join(gap.split())[:300])
     if seen >= REPEAT_LIMIT:
+        trace("repair_refused", reason="the same failure was already recorded " + str(seen) + " times")
         print(f"REPEATED FAILURE: the same check has rejected this step {seen} time(s) before, so no further automatic repair is tried. A person must decide: {gap[:200]}".replace("\n", " "))
         return text
     FRESH[agent] = True
     if retry := os.environ.get(f"SDLC_RETRY_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_RETRY_MODEL"):
         RETRY_MODEL[agent] = retry
+    trace("repair", fresh_conversation=True, stronger_model=bool(retry))
     try:
         return ask_fn(agent, prompt + block + note + "\n\nA draft of this document did not pass the checks. The draft:\n---\n" + text + "\n---\nWhat the checks found:\n" + gap)
     finally:
@@ -170,11 +249,15 @@ def repair(ask_fn, agent, step, prompt, note, text, gap):
 def feedback(agent, step, text):
     """A person's feedback on a draft they sent back: recorded, and returned as the note the redraft carries."""
     note_correction(agent, step, "human", text)
+    trace("human_feedback", text=" ".join(str(text).split())[:300])
     return "\n\nHuman feedback: " + text
 
 
 def approve(who):
-    return input(f"[{who}] approve? [y/N] ").strip().lower() == "y"
+    trace("approval_requested", role=who)
+    ok = input(f"[{who}] approve? [y/N] ").strip().lower() == "y"
+    trace("approval_asked", role=who, approved=ok)
+    return ok
 
 
 def sh(cmd):

@@ -181,6 +181,8 @@ def run_step(name, files):
                         "Reply with the complete updated document, same sections.")
         if gap := "\n".join(filter(None, gaps)):  # one automatic repair pass; the human still sees what comes out
             text = core.repair(ask, "architect", name, task, note, text, gap)
+            if left := CHECKS.get(name, lambda *_: "")(briefs, text):
+                print("STILL WRONG after the repair pass. Send it back with feedback before approving:", left[:300].replace("\n", " "))
         out.write_text(text)
         if flags:
             print("WARNING: instruction-like text in the source documents (treated as data):\n  " + "\n  ".join(flags))

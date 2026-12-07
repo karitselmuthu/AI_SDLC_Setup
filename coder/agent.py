@@ -701,6 +701,8 @@ def run_step(name, files, repo=None):
                         "ignored. Reply with the complete updated document, same sections.")
         if gap := "\n".join(filter(None, gaps)):  # one automatic repair pass; the human still sees what comes out
             text = need_document(name, core.repair(ask, "coder", name, task, note, text, gap))
+            if left := CHECKS[name](briefs, text, repo):
+                print("STILL WRONG after the repair pass. Send it back with feedback before approving:", left[:300].replace("\n", " "))
         out.write_text(text)
         if flags:
             print("WARNING: instruction-like text in the supplied documents (treated as data):\n  " + "\n  ".join(flags))

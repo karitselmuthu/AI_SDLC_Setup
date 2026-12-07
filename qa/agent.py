@@ -364,6 +364,8 @@ def run_step(name, files, repo=None):
         if gap := "\n".join(filter(None, gaps)):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))
             text = C.need_document(name, core.repair(ask, "qa", name, head, note, text, gap))
+            if left := (CHECKS[name](briefs, text, repo, ticket) if name in NEEDS_TICKET else CHECKS[name](briefs, text, repo)):
+                print("STILL WRONG after the repair pass. Send it back with feedback before approving:", left[:300].replace("\n", " "))
         if name == "usecases":
             text = text.rstrip() + "\n" + usecase_summary(text, repo)
         out.write_text(text)
