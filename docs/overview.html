@@ -152,7 +152,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <p class="small">The web UI run also showed a real saving: the app's own Claude call was loading about 43,000 tokens per question; a fix on a separate branch cut that to about 3,000 and a typical answer to about 3 seconds.</p>
 
 <h2>10. Tests</h2>
-<p>The orchestrator has an automated suite of 685 tests. All of them use a fake model call, so running them costs nothing. The suite covers the step rules, the approval ledger, the audit log and its chain, staleness, rework, Run everything, the web page and API, the choice of agents and their inputs, the use-case audit, the portfolio scan and the container runner (with a stand-in for Docker), and the parallel and re-check logic. <code>docs/ARCHITECTURE.md</code> maps each acceptance check to the test that proves it.</p>
+<p>The orchestrator has an automated suite of 690 tests. All of them use a fake model call, so running them costs nothing. The suite covers the step rules, the approval ledger, the audit log and its chain, staleness, rework, Run everything, the web page and API, the choice of agents and their inputs, the use-case audit, the portfolio scan and the container runner (with a stand-in for Docker), and the parallel and re-check logic. <code>docs/ARCHITECTURE.md</code> maps each acceptance check to the test that proves it.</p>
 
 <h2>11. Known limits and open items</h2>
 <div class="callout warn"><b>Delegated approvals are not independent sign-offs.</b> In both runs the operator (an AI assistant) answered most approval prompts on the user's behalf. Only the human decisions the rules reserve for a person (the Coder handoff, the disposition waivers, the promotion) came from the user. The page now records whether an answer came from the page or the operator, but the approvals ledger itself still has no "delegated" marker, and the runs above predate it.</div>
@@ -168,7 +168,8 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <li>The container test run needs a Docker engine (Colima or Docker Desktop) and supports Python repositories and pytest only. QA's execute step can use it too, but that path was run for real on one repository only.</li>
 <li>QA on a use-case audit has been run through test cases on one small repository; its later steps are untested on audits, and a first draft is sometimes sent back once by the code's checks (an extra model call).</li>
 <li>Repeated mistakes: the one repair after a failed check, and any redraft after a person sends a draft back, now start a fresh model conversation with the task, the failing draft and what was wrong, and every run of a step is shown the corrections already made on it (<code>corrections.jsonl</code>). A check that has already failed twice on a step stops automatic repair and goes to a person. Not covered: the Coder's implementation edits. Measured with real calls: six runs of two steps had no first-draft failure, so the repair path never ran and the benefit is not yet proven; the mechanism is verified by tests.</li>
-<li>Architecture review follow-up (first slice): a per-run record, <code>runs.jsonl</code>, with the inputs and their hashes, model calls, failed checks, repairs, feedback, approvals and the outcome of a step run. Only Work Intake writes it so far. Not done: the other six agents, a page view, a cost cap per run, declared completion criteria.</li>
+<li>Architecture review follow-up (first slice): a per-run record, <code>runs.jsonl</code>, with the inputs and their hashes, model calls, failed checks, repairs, feedback, approvals and the outcome of a step run. Only Work Intake writes it so far. Not done: the other six agents, a page view, declared completion criteria.</li>
+<li>Cost cap per step run: USD 6 for most agents and USD 15 for the Coder agents (override with <code>SDLC_RUN_BUDGET_USD</code>); no model call is made once it is reached, and the stop is recorded. The call that crosses the limit may finish, so a step can overshoot by one call.</li>
 <li>Bounded model calls: every call has a timeout (default 20 minutes) and one retry after a timeout or an empty or unreadable reply; a clear error reply is not retried. Failures and retries are recorded in the audit log and the run record. A retry of a file-writing agent may repeat edits already made.</li>
 <li>Local commits exist that are not pushed; push only happens when the user says so.</li>
 </ul>
@@ -191,7 +192,7 @@ code{font:9pt Menlo,Consolas,monospace;background:#eef1f7;padding:0 3px;border-r
 <p>Requirements: Python 3.8+, the <code>claude</code> CLI installed and logged in, and <code>pytest</code> for the tests.</p>
 <ul>
 <li><code>git clone https://github.com/karitselmuthu/AI_SDLC_Setup.git &amp;&amp; cd AI_SDLC_Setup</code></li>
-<li><code>pip install pytest &amp;&amp; pytest -q</code> (685 tests, free: fake model calls)</li>
+<li><code>pip install pytest &amp;&amp; pytest -q</code> (690 tests, free: fake model calls)</li>
 <li><code>python3 web/app.py --port 8765</code>, then open <code>http://127.0.0.1:8765/</code></li>
 <li>To control cost, set for example <code>SDLC_MODEL_ARCHITECT=haiku SDLC_MODEL_CODER=sonnet SDLC_MODEL_QA=haiku SDLC_MODEL_REVIEW=haiku</code> before starting the page.</li>
 </ul>

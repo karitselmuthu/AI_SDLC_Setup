@@ -288,3 +288,53 @@ def test_retries_can_be_switched_off(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "CALL_RETRIES", 0)
     out = core.ask("architect", "hi")
     assert "timed out" in out and len(seen) == 1 and "tried" not in out
+
+
+# ---- cost cap for a whole step run --------------------------------------------------------------------------------------------------------------
+
+def costly(usd):
+    return json.dumps({"result": "fine", "total_cost_usd": usd, "usage": {}})
+
+
+def test_a_step_stops_calling_the_model_once_it_has_spent_its_limit(tmp_path, monkeypatch):
+    seen = calls_with(monkeypatch, tmp_path, [costly(3), costly(3), costly(3)])
+    monkeypatch.setattr(core, "RUN_BUDGET", 5.0)
+    with core.traced("coder", "plan"):
+        assert core.ask("architect", "a") == "fine" and core.ask("architect", "b") == "fine"  # 3 then 6: the limit is checked before a call, so the second may cross it
+        out = core.ask("architect", "c")
+    assert len(seen) == 2 and out.startswith("Error: this step has spent $6.00, its limit of $5") and "SDLC_RUN_BUDGET_USD" in out
+    assert "run_budget_stop" in [r["event"] for r in core.runs("coder", "plan")]
+
+
+def test_the_limit_is_per_step_run_and_zero_turns_it_off(tmp_path, monkeypatch):
+    seen = calls_with(monkeypatch, tmp_path, [costly(9), costly(9), costly(9)])
+    monkeypatch.setattr(core, "RUN_BUDGET", 5.0)
+    with core.traced("coder", "plan"):
+        core.ask("architect", "a")
+    with core.traced("coder", "implement"):  # a new step run starts from zero
+        assert core.ask("architect", "b") == "fine"
+    monkeypatch.setattr(core, "RUN_BUDGET", 0)
+    assert core.ask("architect", "c") == "fine" and len(seen) == 3
+
+
+def test_a_refused_call_does_not_leave_a_fresh_conversation_or_retry_model_waiting(tmp_path, monkeypatch):
+    calls_with(monkeypatch, tmp_path, [costly(9)])
+    monkeypatch.setattr(core, "RUN_BUDGET", 1.0)
+    core.ask("architect", "a")
+    core.FRESH["architect"], core.RETRY_MODEL["architect"] = True, "sonnet"
+    assert core.ask("architect", "b").startswith("Error:") and core.FRESH == {} and core.RETRY_MODEL == {}
+
+
+def test_default_limits_are_above_the_per_call_cap_and_the_coder_gets_more(monkeypatch):
+    for k in ("SDLC_RUN_BUDGET_USD", "SDLC_RUN_BUDGET_USD_CODER", "SDLC_RUN_BUDGET_USD_QA"):
+        monkeypatch.delenv(k, raising=False)
+    assert core.run_budget("qa") > float(core.BUDGET) and core.run_budget("coder") > core.run_budget("qa") and core.run_budget("coder-edit") == core.run_budget("coder")
+
+
+def test_the_limit_can_be_set_for_all_agents_or_for_one(monkeypatch):
+    monkeypatch.delenv("SDLC_RUN_BUDGET_USD_CODER", raising=False)
+    monkeypatch.setenv("SDLC_RUN_BUDGET_USD", "3")
+    assert core.run_budget("qa") == 3 and core.run_budget("coder") == 3
+    monkeypatch.setenv("SDLC_RUN_BUDGET_USD_QA", "0")
+    monkeypatch.setenv("SDLC_RUN_BUDGET_USD_CODER", "40")
+    assert core.run_budget("qa") == 0 and core.run_budget("coder-edit") == 40

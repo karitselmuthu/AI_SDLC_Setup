@@ -88,6 +88,7 @@ class traced:
 
     def __enter__(self):
         RUN.clear()
+        SPENT["usd"] = 0.0
         RUN.update(id=uuid.uuid4().hex[:12], agent=self.agent, step=self.step, t0=time.time())
         flags = flagged(self.files)
         trace("start", inputs=[describe_input(f) for f in self.files], instruction_like_lines=len(flags), examples=flags[:3], argv=sys.argv[1:])
@@ -124,6 +125,21 @@ def runs(agent=None, step=None):
 CALL_TIMEOUT = float(os.environ.get("SDLC_CALL_TIMEOUT") or 1200)  # seconds one model call may take before it is stopped (real calls took up to a few minutes)
 CALL_RETRIES = int(os.environ.get("SDLC_CALL_RETRIES") or 1)  # extra attempts after a timeout or an unreadable reply; a clear error reply is never retried
 RETRY_WAIT = 5  # seconds before an attempt is repeated
+RUN_BUDGET = 6.0  # default USD one step run may spend in all its model calls; BUDGET above is per call
+CODER_RUN_BUDGET = 15.0  # the Coder's implement step has cost far more than any other (about USD 28 over a whole project), so its default is higher
+
+
+def run_budget(agent):
+    """USD this agent's step run may spend: SDLC_RUN_BUDGET_USD_<AGENT>, else SDLC_RUN_BUDGET_USD, else 15 for the Coder agents and 6 for the others. 0 means no limit."""
+    for name in (agent, agent.split("-")[0]):  # "coder-edit" follows "coder" unless it has a variable of its own
+        if (v := os.environ.get(f"SDLC_RUN_BUDGET_USD_{name.upper()}")) not in (None, ""):
+            return float(v)
+    if (v := os.environ.get("SDLC_RUN_BUDGET_USD")) not in (None, ""):
+        return float(v)
+    return CODER_RUN_BUDGET if agent.startswith("coder") else RUN_BUDGET
+
+
+SPENT = {"usd": 0.0}  # what this process (one step run) has spent so far; reset when a traced run opens
 
 
 FRESH = {}  # agent -> True: the next ask() starts a new conversation (set by draft() and repair(), used once)
@@ -136,6 +152,12 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
     new = fresh or agent not in sessions
     if fresh:
         sessions[agent] = str(uuid.uuid4())
+    if (limit := run_budget(agent)) and SPENT["usd"] >= limit:
+        trace("run_budget_stop", spent=round(SPENT["usd"], 4), limit=limit)
+        audit.log("run_budget_stop", agent, " ".join(sys.argv[1:2]) or "-", f"${SPENT['usd']:.2f}", f"limit ${limit:g}")
+        FRESH.pop(agent, None)
+        RETRY_MODEL.pop(agent, None)
+        return f"Error: this step has spent ${SPENT['usd']:.2f}, its limit of ${limit:g} (SDLC_RUN_BUDGET_USD). No further model calls are made. A person decides whether to raise the limit and run the step again."
     sessions.setdefault(agent, str(uuid.uuid4()))
     model = RETRY_MODEL.pop(agent, "") or os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL") or ""  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
     t0 = time.time()
@@ -168,6 +190,7 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
             time.sleep(RETRY_WAIT)
     else:
         return out + (f" (tried {1 + CALL_RETRIES} times)" if why == "timeout" and CALL_RETRIES else "")  # an error message, handed back as before so the callers' "no usable document" guard still sees it
+    SPENT["usd"] += d.get("total_cost_usd") or 0
     record(agent, d, time.time() - t0, model, cfg["role"])
     audit.log("model_call", agent, " ".join(sys.argv[1:2]) or "-", model or "default", f"${d.get('total_cost_usd') or 0:.4f}")
     u = d.get("usage") or {}

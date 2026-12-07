@@ -20,3 +20,4 @@ def _no_run_leaks(tmp_path, monkeypatch):
     monkeypatch.setenv("SDLC_RUNS_LOG", str(tmp_path / "runs-test.jsonl"))
     yield
     core.RUN.clear()
+    core.SPENT["usd"] = 0.0
