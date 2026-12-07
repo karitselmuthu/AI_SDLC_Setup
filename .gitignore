@@ -14,3 +14,4 @@ web/.operator-token
 audit.jsonl
 portfolio/
 runs.jsonl
+evals/results.jsonl

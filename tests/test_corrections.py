@@ -421,3 +421,15 @@ def test_the_model_call_event_names_the_tool_policy_that_applied(tmp_path, monke
         core.ask("architect", "hi")
     call = [r for r in core.runs("architect", "design") if r["event"] == "model_call"][0]
     assert call["tools"] == core.AGENTS["architect"]["tools"] and len(call["policy"]) == 10
+
+
+def test_a_step_can_start_in_a_workspace_that_has_no_folder_for_its_agent_yet(tmp_path, monkeypatch):
+    """Found by the first evaluation run: the Architect created briefs/ without its parent, so a fresh workspace crashed. The page always created the parent first."""
+    from architect import agent as A
+    src = tmp_path / "rfp.md"
+    src.write_text("Build a portal.")
+    monkeypatch.setattr(A, "HERE", tmp_path / "ws" / "architect")  # neither ws/ nor ws/architect/ exists
+    monkeypatch.setattr(A, "ask", lambda a, p: "## Business problem\nx")
+    monkeypatch.setattr(A, "approve", lambda who: True)
+    A.qualify([str(src)])
+    assert (tmp_path / "ws" / "architect" / "briefs" / "opportunity-brief.md").exists()

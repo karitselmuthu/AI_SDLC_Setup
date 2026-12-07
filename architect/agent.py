@@ -147,7 +147,7 @@ def run_step(name, files):
     if missing:
         sys.exit(f"not found: {missing}")
     out = briefs / out_name
-    out.parent.mkdir(exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
     revising = False
     if out.exists():  # a re-run never destroys the old version: it is archived, and the change is recorded
         old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"

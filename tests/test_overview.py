@@ -242,3 +242,39 @@ def test_a_deployment_profile_document_is_accepted_and_passed_to_the_plan_step(w
     web("POST", f"/api/projects/{pid}/settings", dict(run_agents=["release"]))
     rel = {i["key"]: i for a in web("GET", f"/api/projects/{pid}")[1]["inputs"]["agents"] if a["agent"] == "release" for i in a["inputs"]}
     assert rel["aws"]["status"] == "provided"  # a deployment profile counts as the optional profile input
+
+
+def _write_run(pid, rows):
+    (app.PROJECTS / pid / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def test_the_page_shows_the_run_records_one_line_per_step_run_newest_first(web):
+    pid = new(web)
+    assert web("GET", f"/api/projects/{pid}")[1]["records"] == []
+    base = dict(agent="architect", step="design")
+    _write_run(pid, [
+        dict(base, run="a", t="2026-12-07T10:00:00", event="start", prompt_version="abc", inputs=[{}, {}], instruction_like_lines=1),
+        dict(base, run="a", t="2026-12-07T10:00:05", event="model_call", usd=0.25),
+        dict(base, run="a", t="2026-12-07T10:00:06", event="check_failed"), dict(base, run="a", t="2026-12-07T10:00:06", event="repair"),
+        dict(base, run="a", t="2026-12-07T10:00:09", event="model_call", usd=0.5), dict(base, run="a", t="2026-12-07T10:00:10", event="model_call_retry"),
+        dict(base, run="a", t="2026-12-07T10:00:11", event="completion", met=False, unmet=["R-002 is missing"], sections_missing=["risks"]),
+        dict(base, run="a", t="2026-12-07T10:00:12", event="approval_asked", approved=True), dict(base, run="a", t="2026-12-07T10:00:13", event="approval_asked", approved=False),
+        dict(base, run="a", t="2026-12-07T10:00:14", event="run_budget_stop"), dict(base, run="a", t="2026-12-07T10:00:15", event="end", outcome="completed", secs=15),
+        dict(agent="qa", step="scope", run="b", t="2026-12-07T11:00:00", event="start", prompt_version="x", inputs=[], instruction_like_lines=0),
+    ])
+    recs = web("GET", f"/api/projects/{pid}")[1]["records"]
+    assert [r["run"] for r in recs] == ["b", "a"] and recs[0]["outcome"] == "running or interrupted"
+    a = recs[1]
+    assert (a["calls"], a["usd"], a["repairs"], a["check_failures"], a["retries"], a["approvals"], a["refused"], a["inputs"], a["flagged"]) == (2, 0.75, 1, 1, 1, 1, 1, 2, 1)
+    assert a["completion"] == dict(met=False, unmet=["R-002 is missing"], sections_missing=["risks"]) and a["stops"] == ["run_budget_stop"] and a["outcome"] == "completed" and a["secs"] == 15
+
+
+def test_a_damaged_run_line_is_ignored_not_fatal(web):
+    pid = new(web)
+    (app.PROJECTS / pid / "runs.jsonl").write_text('not json\n{"run":"z","agent":"qa","step":"s","t":"2026-12-07T09:00:00","event":"end","outcome":"completed","secs":1}\n')
+    assert [r["run"] for r in web("GET", f"/api/projects/{pid}")[1]["records"]] == ["z"]
+
+
+def test_the_page_has_the_run_records_panel():
+    html = (app.ROOT / "web" / "index.html").read_text()
+    assert 'id="recCard"' in html and "function drawRecords" in html and "drawRecords();" in html

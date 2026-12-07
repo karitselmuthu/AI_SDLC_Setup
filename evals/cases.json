@@ -1,0 +1,21 @@
+[
+ {
+  "id": "architect-qualify-rfp",
+  "agent": "architect",
+  "step": "qualify",
+  "inputs": {
+   "rfp.md": "docs/architect/samples/rfp.md"
+  }
+ },
+ {
+  "id": "architect-design-25-requirements",
+  "agent": "architect",
+  "step": "design",
+  "files": {
+   "briefs/requirements.md": "# Requirements\n\n| ID | Requirement |\n|---|---|\n| R-001 | The system supports: PPF maturity projection from a statement. |\n| R-002 | The system supports: EPF corpus from contributions. |\n| R-003 | The system supports: NPS Tier I scheme comparison. |\n| R-004 | The system supports: APY corpus and guaranteed pension. |\n| R-005 | The system supports: combined retirement portfolio by year. |\n| R-006 | The system supports: LIC plan lookup by name. |\n| R-007 | The system supports: no personal policy number sent to the web. |\n| R-008 | The system supports: PDF statement upload. |\n| R-009 | The system supports: optional local LLM explanation. |\n| R-010 | The system supports: PII redaction before any model call. |\n| R-011 | The system supports: no cloud and no API keys. |\n| R-012 | The system supports: sidebar navigation between calculators. |\n| R-013 | The system supports: export of the projection. |\n| R-014 | The system supports: input validation of rates. |\n| R-015 | The system supports: inflation-adjusted values. |\n| R-016 | The system supports: tax treatment note per scheme. |\n| R-017 | The system supports: unit tests for each calculation engine. |\n| R-018 | The system supports: start script for local run. |\n| R-019 | The system supports: setup documented for a new user. |\n| R-020 | The system supports: data stays on the user's machine. |\n| R-021 | The system supports: clear error on unreadable PDF. |\n| R-022 | The system supports: reproducible results for the same inputs. |\n| R-023 | The system supports: responsive layout. |\n| R-024 | The system supports: retirement age is configurable. |\n| R-025 | The system supports: results can be saved and reloaded. |\n\n## Conflicts\n\n| ID | Conflict |\n|---|---|\n| X1 | Live scheme returns vs no network use |\n| X2 | Local LLM explanation vs reproducible results |\n"
+  },
+  "inputs": {
+   "rfp.md": "docs/architect/samples/rfp.md"
+  }
+ }
+]

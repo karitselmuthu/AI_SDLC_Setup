@@ -664,7 +664,7 @@ def run_step(name, files, repo=None):
     repo = pathlib.Path(repo).resolve() if repo else None
     if repo and not repo.is_dir():
         sys.exit(f"repository not found: {repo}")
-    briefs.mkdir(exist_ok=True)
+    briefs.mkdir(parents=True, exist_ok=True)
     out = briefs / out_name
     if out.exists():  # a re-run never destroys the old version
         old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"

@@ -469,6 +469,41 @@ def briefs_of(pid, agent, step=None):
     return d / "incidents" / inc / "briefs" if inc and (d / "incidents" / inc / "incident.json").exists() else None
 
 
+def run_records(pid, limit=30):
+    """One summary per recorded step run (runs.jsonl, written by core.traced), newest first: outcome, model calls and cost, repairs, whether the step's checks were met,
+    and the approvals asked. This is a read-only view of what the agents recorded."""
+    f, runs = pdir(pid) / "runs.jsonl", {}
+    for line in (f.read_text().splitlines() if f.exists() else []):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        s = runs.setdefault(r.get("run"), dict(run=r.get("run"), agent=r.get("agent"), step=r.get("step"), t=r.get("t"), outcome="running or interrupted", calls=0, usd=0.0, secs=0.0,
+                                               repairs=0, check_failures=0, retries=0, completion=None, approvals=0, refused=0, stops=[], prompt_version="", inputs=0, flagged=0))
+        e = r.get("event")
+        if e == "start":
+            s.update(prompt_version=r.get("prompt_version", ""), inputs=len(r.get("inputs", [])), flagged=r.get("instruction_like_lines", 0))
+        elif e == "model_call":
+            s["calls"] += 1
+            s["usd"] = round(s["usd"] + float(r.get("usd", 0)), 4)
+        elif e == "repair":
+            s["repairs"] += 1
+        elif e == "check_failed":
+            s["check_failures"] += 1
+        elif e == "model_call_retry":
+            s["retries"] += 1
+        elif e in ("run_budget_stop", "run_calls_stop", "repair_refused"):
+            s["stops"].append(e)
+        elif e == "completion":
+            s["completion"] = dict(met=r.get("met"), unmet=r.get("unmet", []), sections_missing=r.get("sections_missing", []))
+        elif e == "approval_asked":
+            s["approvals"] += bool(r.get("approved"))
+            s["refused"] += not r.get("approved")
+        elif e == "end":
+            s.update(outcome=r.get("outcome", ""), secs=r.get("secs", 0))
+    return sorted(runs.values(), key=lambda x: x.get("t") or "", reverse=True)[:limit]
+
+
 def usage(pid):
     """Model use recorded by core.ask in the project's usage.jsonl, per agent and step, so a person sees what each agent's work cost. Input tokens include cache reads and writes."""
     f = pdir(pid) / "usage.jsonl"
@@ -1264,7 +1299,7 @@ def project_view(pid):
         dec = [json.loads(x) for x in (cb / "handoff-decisions.log").read_text().splitlines()] if (cb / "handoff-decisions.log").exists() else []
         hand = dict(ready=iss is not None, counts=handoff.counts_line(iss) if iss else "", needs_reason=handoff.needs_reason(iss) if iss else [],
                     decisions=dec[-3:])
-    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), run_cost=run_cost(pid), pipeline=pipeline(p), inputs=inputs_for(p, p.get("run_agents"), tracks), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
+    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), run_cost=run_cost(pid), records=run_records(pid), pipeline=pipeline(p), inputs=inputs_for(p, p.get("run_agents"), tracks), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
 
 
 def incident_action(pid, data):
