@@ -433,3 +433,150 @@ def test_a_step_can_start_in_a_workspace_that_has_no_folder_for_its_agent_yet(tm
     monkeypatch.setattr(A, "approve", lambda who: True)
     A.qualify([str(src)])
     assert (tmp_path / "ws" / "architect" / "briefs" / "opportunity-brief.md").exists()
+
+
+# ---- approval is blocked when the checks are not met; one person cannot approve two roles -------------------------------------------------------------
+
+def rules_on(monkeypatch):
+    monkeypatch.setenv("SDLC_SEPARATION", "1")
+    monkeypatch.setenv("SDLC_BLOCK_UNMET", "1")
+
+
+def asker(actors, answers=None):
+    """A stand-in for approve(): records the label, sets who answered, answers y (or the given answers)."""
+    seen, actors, answers = [], iter(actors), iter(answers or [])
+
+    def ask(label):
+        seen.append(label)
+        core.LAST["actor"] = next(actors, "")
+        return next(answers, True)
+    ask.seen = seen
+    return ask
+
+
+def test_a_draft_whose_checks_are_not_met_cannot_be_approved_and_the_person_is_told(tmp_path, monkeypatch, capsys):
+    rules_on(monkeypatch)
+    doc = tmp_path / "out.md"
+    doc.write_text("## x\n")
+    logged, ask = [], asker(["ann"])
+    with core.traced("architect", "design"):
+        core.still_wrong("R-002 is missing")
+        assert core.sign("design", doc, ["Lead architect"], lambda r, a: logged.append((r, a)), ask) is False
+    assert logged == [] and len(ask.seen) == 1 and ask.seen[0].startswith("BLOCKED: checks not met (R-002 is missing)")
+    assert "APPROVAL BLOCKED" in capsys.readouterr().out
+    assert "approval_blocked" in [r["event"] for r in core.runs("architect", "design")]
+
+
+def test_a_blocked_draft_is_sent_back_even_if_someone_answers_yes(tmp_path, monkeypatch):
+    rules_on(monkeypatch)
+    doc = tmp_path / "out.md"
+    doc.write_text("x")
+    with core.traced("qa", "scope"):
+        core.still_wrong("bad")
+        assert core.sign("scope", doc, ["QA lead"], lambda r, a: 1 / 0, asker(["ann"], [True])) is False
+
+
+def test_a_draft_that_meets_its_checks_goes_to_the_approvers(tmp_path, monkeypatch):
+    rules_on(monkeypatch)
+    doc = tmp_path / "out.md"
+    doc.write_text("x")
+    logged = []
+    with core.traced("qa", "scope"):
+        assert core.sign("scope", doc, ["QA lead"], lambda r, a: logged.append((r, a)), asker(["ann"])) is True
+    assert logged == [("QA lead", "ann")]
+
+
+def test_the_block_can_be_switched_off(tmp_path, monkeypatch):
+    rules_on(monkeypatch)
+    monkeypatch.setenv("SDLC_BLOCK_UNMET", "0")
+    doc = tmp_path / "out.md"
+    doc.write_text("x")
+    with core.traced("qa", "scope"):
+        core.still_wrong("bad")
+        assert core.sign("scope", doc, ["QA lead"], lambda r, a: None, asker(["ann"])) is True
+
+
+def test_a_refused_repair_counts_as_unmet(monkeypatch):
+    with core.traced("release", "plan"):
+        for _ in range(core.REPEAT_LIMIT):
+            core.note_correction("release", "plan", "check", "same gap")
+        core.repair(lambda a, p: "x", "release", "plan", "T", "", "D", "same gap")
+        assert core.RUN["unmet"] == ["same gap"]
+
+
+def test_the_same_person_cannot_approve_two_roles_of_one_step(tmp_path, monkeypatch, capsys):
+    rules_on(monkeypatch)
+    doc = tmp_path / "out.md"
+    doc.write_text("x")
+    logged, ask = [], asker(["ann", "ann", "bob"])
+    with core.traced("architect", "proposal"):
+        assert core.sign("proposal", doc, ["Account lead", "Legal"], lambda r, a: logged.append((r, a)), ask) is True
+    assert logged == [("Account lead", "ann"), ("Legal", "bob")] and "SEPARATION OF DUTIES" in ask.seen[2] and "SEPARATION OF DUTIES" in capsys.readouterr().out
+    events = [r["event"] for r in core.runs("architect", "proposal")]
+    assert "duty_conflict" in events
+
+
+def test_a_person_who_keeps_answering_alone_has_the_draft_sent_back_after_three_tries(tmp_path, monkeypatch):
+    rules_on(monkeypatch)
+    doc = tmp_path / "out.md"
+    doc.write_text("x")
+    logged, ask = [], asker(["ann"] * 10)
+    with core.traced("architect", "proposal"):
+        assert core.sign("proposal", doc, ["Account lead", "Legal"], lambda r, a: logged.append((r, a)), ask) is False
+    assert logged == [("Account lead", "ann")] and len(ask.seen) == 1 + core.MAX_DUTY_CONFLICTS
+
+
+def test_separation_can_be_switched_off_and_a_role_with_no_known_person_is_not_blocked(tmp_path, monkeypatch):
+    rules_on(monkeypatch)
+    doc = tmp_path / "out.md"
+    doc.write_text("x")
+    monkeypatch.setenv("SDLC_SEPARATION", "0")
+    assert core.sign("s", doc, ["A", "B"], lambda r, a: None, asker(["ann", "ann"])) is True
+    monkeypatch.setenv("SDLC_SEPARATION", "1")
+    assert core.sign("s", doc, ["A", "B"], lambda r, a: None, asker(["", ""])) is True  # nobody identified: cannot tell, so not blocked
+
+
+def test_the_approver_is_the_name_from_the_page_then_the_environment_then_the_computer_user(tmp_path, monkeypatch):
+    f = tmp_path / "approver.json"
+    monkeypatch.setattr(core.getpass, "getuser", lambda: "osuser")
+    assert core.approver() == "osuser"
+    monkeypatch.setenv("SDLC_APPROVER", "envname")
+    assert core.approver() == "envname"
+    monkeypatch.setenv("SDLC_APPROVER_FILE", str(f))
+    assert core.approver() == "envname"  # no file yet
+    f.write_text(json.dumps(dict(name="  Page Person  ", source="page")))
+    assert core.approver() == "Page Person"
+    f.write_text("not json")
+    assert core.approver() == "envname"
+
+
+def test_a_real_approval_prompt_records_who_answered_in_the_run_and_the_ledger(tmp_path, monkeypatch):
+    from architect import baseline
+    f = tmp_path / "approver.json"
+    f.write_text(json.dumps(dict(name="Carol")))
+    monkeypatch.setenv("SDLC_APPROVER_FILE", str(f))
+    monkeypatch.setattr("builtins.input", lambda p="": "y")
+    doc = tmp_path / "doc.md"
+    doc.write_text("hello")
+    with core.traced("architect", "design"):
+        assert core.approve("Lead architect") is True
+    assert [r for r in core.runs("architect", "design") if r["event"] == "approval_asked"][0]["actor"] == "Carol"
+    baseline.log_approval(tmp_path, "design", doc, "Lead architect", "Carol")
+    baseline.log_approval(tmp_path, "design", doc, "Other", "")
+    rows = [json.loads(x) for x in (tmp_path / "approvals.log").read_text().splitlines()]
+    assert rows[0]["actor"] == "Carol" and "actor" not in rows[1]
+
+
+def test_a_draft_that_still_claims_to_be_approved_after_the_repair_is_unmet_and_blocked(tmp_path, monkeypatch, capsys):
+    """Found by the full runs: the repair left 'approved' wording in a proposal and nothing noticed, because only the step's own checks were re-run."""
+    rules_on(monkeypatch)
+    doc, prompts = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(agent, "ask", lambda a, p: "## Business problem\nStatus: Approved")
+    seen = []
+    monkeypatch.setattr(agent, "approve", lambda who: seen.append(who) or True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": (_ for _ in ()).throw(EOFError()))  # the step asks for feedback once it is blocked; nobody answers
+    with core.traced("architect", "qualify"), pytest.raises(EOFError):  # every real command-line start is traced
+        agent.qualify([str(doc)])
+    out = capsys.readouterr().out
+    assert "STILL WRONG after the repair pass" in out and "APPROVAL BLOCKED" in out and seen and seen[0].startswith("BLOCKED: checks not met")
+    assert not (tmp_path / "briefs" / "approvals.log").exists()

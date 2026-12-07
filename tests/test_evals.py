@@ -31,6 +31,7 @@ def test_a_case_runs_the_real_agent_in_a_scratch_workspace_with_its_files_and_in
     ws = pathlib.Path(kw["env"]["SDLC_WORKSPACE"])
     assert cmd[1].endswith("architect/agent.py") and cmd[2] == "design" and cmd[3] == str(ws / "inputs" / "rfp.md") and (ws / "architect" / "briefs" / "requirements.md").read_text() == "R-001"
     assert kw["env"]["SDLC_MODEL_ARCHITECT"] == "haiku" and kw["input"].startswith("y\n") and kw["env"]["SDLC_RUNS_LOG"] == str(ws / "runs.jsonl")
+    assert kw["env"]["SDLC_BLOCK_UNMET"] == "0" and kw["env"]["SDLC_SEPARATION"] == "0"
     assert (r["repair_needed"], r["final_met"], r["calls"], r["usd"], r["prompt_version"], r["outcome"]) == (False, True, 1, 0.02, "abc123", "completed")
 
 

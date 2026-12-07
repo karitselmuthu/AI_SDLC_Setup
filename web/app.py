@@ -660,9 +660,10 @@ def steps_status(pid, agent):
     return out
 
 
-def record_answer(pid, run, role, answer, source):
+def record_answer(pid, run, role, answer, source, approver=""):
     """Append-only record of who answered each prompt: source is "page" (a click on the page) or "operator" (a driver script with the operator token)."""
-    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=run.agent, step=run.step, role=role, answer=answer, source=source, upstream=upstream(pid, run.agent))
+    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=run.agent, step=run.step, role=role, answer=answer, source=source, upstream=upstream(pid, run.agent),
+               **({"approver": " ".join(approver.split())[:60]} if approver.strip() and source != "operator" else {}))
     with open(pdir(pid) / "answers.log", "a") as f:
         f.write(json.dumps(row) + "\n")
     audit.log("answer", source, "approve" if answer == "y" else "send back", f"{run.agent}:{run.step}", role, where=pdir(pid) / "audit.jsonl")
@@ -1037,7 +1038,7 @@ class Run:
         self.pid, self.agent, self.step, self.auto, self.recheck = pid, agent, step, auto, recheck
         self.state, self.pending, self.log, self.rc, self.buf, self.lock = "running", None, [], None, "", None
         self.started = time.time()
-        env = dict(os.environ, SDLC_WORKSPACE=str(pdir(pid)), PYTHONUNBUFFERED="1")
+        env = dict(os.environ, SDLC_WORKSPACE=str(pdir(pid)), PYTHONUNBUFFERED="1", SDLC_APPROVER_FILE=str(pdir(pid) / "approver.json"))
         self.proc = subprocess.Popen(build_cmd(agent, step, args), cwd=str(pdir(pid)), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, bufsize=0)
         threading.Thread(target=self._read, daemon=True).start()
@@ -1068,10 +1069,14 @@ class Run:
                 self.state = "done" if self.rc == 0 else "failed"
         MANAGER.finished(self)
 
-    def respond(self, answer, feedback="", source="page"):
+    def respond(self, answer, feedback="", source="page", approver=""):
         with LOCK:
             if not self.pending:
                 raise ValueError("Nothing is waiting for an answer.")
+            if answer == "y" and self.pending["role"].startswith("BLOCKED"):
+                raise ValueError("Approval is blocked: the step's checks are not met. Send it back with feedback saying what should change.")
+            name = "operator" if source == "operator" else " ".join((approver or "").split())[:60] or "page"  # declared by the person, not proven; an operator driver is always "operator"
+            (pdir(self.pid) / "approver.json").write_text(json.dumps(dict(name=name, source=source)))
             self.log.append(f"[{'operator' if source == 'operator' else 'you'}] {'approved' if answer == 'y' else 'sent back'}: {self.pending['role']}"
                             + (f" ({' '.join(feedback.split())[:200]})" if answer == "n" else ""))
             self.pending, self.buf, self.state = None, "", "running"
@@ -1477,8 +1482,8 @@ class Handler(BaseHTTPRequestHandler):
                 if data["answer"] == "n" and not (data.get("feedback") or "").strip():
                     raise ValueError("Say what should change when you send a draft back.")
                 role = (run.pending or {}).get("role", "")
-                run.respond(data["answer"], data.get("feedback") or "", self.source)
-                record_answer(pid, run, role, data["answer"], self.source)
+                run.respond(data["answer"], data.get("feedback") or "", self.source, data.get("approver") or "")
+                record_answer(pid, run, role, data["answer"], self.source, data.get("approver") or "")
                 return self._send(200, {"ok": True})
             if act == "stop":
                 MANAGER.everything.pop(pid, None)

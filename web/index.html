@@ -488,15 +488,19 @@ async function needs(){const r=view.run,el=$("needs");if(!(r&&r.pending)){el.rep
  const key=r.agent+r.step+r.pending.role+r.log.length;if(key===needKey)return;needKey=key;
  const s=view.tracks[r.agent].steps.find(x=>x.name===r.step);let doc="";try{doc=(await api("GET",`/api/projects/${cur}/doc?agent=${r.agent}&file=${encodeURIComponent(s.file)}`)).text}catch(e){}
  const fb=h("textarea",{placeholder:"What should change? (required when you send it back)"});const err=h("div",{class:"err"});
- const answer=async a=>{try{await api("POST",`/api/projects/${cur}/respond`,{answer:a,feedback:fb.value});needKey="";await refresh()}catch(e){err.textContent=e.message}};
+ let saved="";try{saved=localStorage.getItem("sdlcName")||""}catch(_){}
+ const who=h("input",{placeholder:"Your name",value:saved,style:"max-width:220px",title:"Recorded with your approval. One person cannot approve two roles of the same step."}),blocked=r.pending.role.startsWith("BLOCKED");
+ const answer=async a=>{try{try{localStorage.setItem("sdlcName",who.value.trim())}catch(_){}await api("POST",`/api/projects/${cur}/respond`,{answer:a,feedback:fb.value,approver:who.value.trim()});needKey="";await refresh()}catch(e){err.textContent=e.message}};
  const body=h("div",{class:"doc"});body.innerHTML=doc?md(doc):"<p class='muted'>This step has not written a document yet. Read the activity below.</p>";
  el.replaceChildren(h("div",{class:"card need"},
   h("div",{class:"need-head"},h("span",{class:"chip s-needs_you"},"Needs you"),h("h2",{},`${TITLES[r.agent]||r.agent} · ${s.label}`)),
-  h("p",{style:"margin:0 0 4px"},"Approving as: ",h("b",{},r.pending.role)),
+  blocked?h("div",{class:"err",style:"font-weight:600;margin:0 0 8px"},"Approval is blocked: this draft's checks are not met. You can only send it back with feedback. "+r.pending.role.replace(/^BLOCKED: /,"")):"",
+  h("p",{style:"margin:0 0 4px"},"Approving as: ",h("b",{},r.pending.role)," ",h("span",{class:"muted"},"Your name: "),who),
+  r.pending.role.includes("SEPARATION OF DUTIES")?h("div",{class:"err",style:"margin:0 0 8px"},"Separation of duties: the person who approved another role of this step cannot approve this one. A different person must answer, using their own name."):"",
   h("p",{class:"muted",style:"margin:0 0 10px"},`This step needs ${s.roles.length} separate approval${s.roles.length>1?"s":""}, one per role: `,s.roles.map((x,k)=>[k?" · ":"",x.approved?"✓ "+x.role.split(" (")[0]+" (done)":x.role===r.pending.role?"▶ "+x.role.split(" (")[0]+" (this one, now)":"○ "+x.role.split(" (")[0]+" (next)"])),
   body,
   h("details",{style:"margin-top:8px"},h("summary",{class:"muted"},"Recent activity"),h("pre",{class:"term"},r.log.slice(-10).join("\n"))),
-  h("div",{class:"actions"},h("button",{class:"good",onclick:()=>answer("y")},"✓ Approve"),fb,h("button",{onclick:()=>answer("n")},"Send back")),err,
+  h("div",{class:"actions"},h("button",{class:"good",disabled:blocked,onclick:()=>answer("y")},"✓ Approve"),fb,h("button",{onclick:()=>answer("n")},"Send back")),err,
   h("p",{class:"ledger-note"},"The agent treats this as approved only because you clicked it. The approval is written to the approvals ledger with the file's hash.")))}
 function banner(){const r=view.run,el=$("banner");
  if(!r||r.state==="awaiting"||r.state==="done"){el.replaceChildren();return}

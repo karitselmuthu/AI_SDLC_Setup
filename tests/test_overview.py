@@ -278,3 +278,60 @@ def test_a_damaged_run_line_is_ignored_not_fatal(web):
 def test_the_page_has_the_run_records_panel():
     html = (app.ROOT / "web" / "index.html").read_text()
     assert 'id="recCard"' in html and "function drawRecords" in html and "drawRecords();" in html
+
+
+class _Stdin:
+    def __init__(self):
+        self.sent = b""
+
+    def write(self, b):
+        self.sent += b
+
+    def flush(self):
+        pass
+
+
+def _run_waiting(pid, role):
+    r = object.__new__(app.Run)
+    r.pid, r.pending, r.log, r.state, r.buf, r.proc = pid, dict(role=role), [], "awaiting", "", type("P", (), {"stdin": _Stdin()})()
+    return r
+
+
+def test_a_blocked_prompt_cannot_be_approved_from_the_page_but_can_be_sent_back(web):
+    pid = new(web)
+    r = _run_waiting(pid, "BLOCKED: checks not met (R-002 is missing). Approval is not possible; send it back")
+    try:
+        r.respond("y", "", "page", "Ann")
+        raise AssertionError("approval of a blocked draft must be refused")
+    except ValueError as e:
+        assert "blocked" in str(e).lower()
+    assert r.proc.stdin.sent == b"" and r.pending is not None
+    r.respond("n", "add R-002", "page", "Ann")
+    assert r.proc.stdin.sent == b"n\nadd R-002\n"
+
+
+def test_the_name_given_on_the_page_is_written_beside_the_answer_and_an_operator_is_always_the_operator(web):
+    pid = new(web)
+    r = _run_waiting(pid, "Lead architect")
+    r.respond("y", "", "page", "  Ann   Smith ")
+    assert json.loads((app.PROJECTS / pid / "approver.json").read_text()) == dict(name="Ann Smith", source="page")
+    r = _run_waiting(pid, "Lead architect")
+    r.respond("y", "", "page", "")
+    assert json.loads((app.PROJECTS / pid / "approver.json").read_text())["name"] == "page"
+    r = _run_waiting(pid, "Lead architect")
+    r.respond("y", "", "operator", "Someone Else")
+    assert json.loads((app.PROJECTS / pid / "approver.json").read_text()) == dict(name="operator", source="operator")
+
+
+def test_the_answer_log_names_the_person_for_a_page_answer_and_not_for_an_operator(web):
+    pid = new(web)
+    run = type("R", (), {"agent": "architect", "step": "design"})()
+    app.record_answer(pid, run, "Lead architect", "y", "page", "Ann")
+    app.record_answer(pid, run, "Lead architect", "y", "operator", "Forged Name")
+    rows = [json.loads(x) for x in (app.PROJECTS / pid / "answers.log").read_text().splitlines()]
+    assert rows[0]["approver"] == "Ann" and "approver" not in rows[1]
+
+
+def test_the_page_asks_for_a_name_and_shows_the_block_and_the_separation_notices():
+    html = (app.ROOT / "web" / "index.html").read_text()
+    assert "Approval is blocked" in html and "SEPARATION OF DUTIES" in html and "approver:who.value.trim()" in html and "disabled:blocked" in html

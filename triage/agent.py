@@ -276,7 +276,7 @@ def run_prioritize():
         if gap := "\n".join(filter(None, gaps)):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))
             text = C.need_document("prioritize", core.repair(ask, "triage", "prioritize", head, note, text, gap), "Status")
-            if left := check_plan(briefs, text):
+            if left := core.both(check_plan(briefs, text), false_approval(None, text)):
                 core.still_wrong(left)
         out.write_text(text)
         if C.signoff(briefs, "prioritize", out, STEPS["prioritize"][2]):

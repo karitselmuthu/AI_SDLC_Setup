@@ -35,7 +35,8 @@ def run_case(case, model=None):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text((CODE / src).read_text())
         inputs.append(str(f))
-    env = dict(os.environ, SDLC_WORKSPACE=str(ws), SDLC_RUNS_LOG=str(ws / "runs.jsonl"), SDLC_CORRECTIONS_LOG=str(ws / "corrections.jsonl"))
+    env = dict(os.environ, SDLC_WORKSPACE=str(ws), SDLC_RUNS_LOG=str(ws / "runs.jsonl"), SDLC_CORRECTIONS_LOG=str(ws / "corrections.jsonl"),
+               SDLC_BLOCK_UNMET="0", SDLC_SEPARATION="0")  # the harness answers "y" to everything and scores the drafts, so the approval rules are off in its scratch workspace
     if model:
         env[f"SDLC_MODEL_{case['agent'].upper()}"] = model
     t0 = time.time()

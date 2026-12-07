@@ -21,3 +21,12 @@ def _no_run_leaks(tmp_path, monkeypatch):
     yield
     core.RUN.clear()
     core.SPENT["usd"] = 0.0
+
+
+@pytest.fixture(autouse=True)
+def _approval_rules_off_unless_a_test_turns_them_on(monkeypatch):
+    """The older tests approve several roles with one scripted answer and never look at the checks; the approval-rule tests turn the rules on themselves."""
+    monkeypatch.setenv("SDLC_SEPARATION", "0")
+    monkeypatch.setenv("SDLC_BLOCK_UNMET", "0")
+    monkeypatch.delenv("SDLC_APPROVER_FILE", raising=False)
+    monkeypatch.delenv("SDLC_APPROVER", raising=False)

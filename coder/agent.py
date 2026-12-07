@@ -233,12 +233,7 @@ CHECKS = {"understand": lambda briefs, text, repo: "\n".join(filter(None, [uncov
 
 def signoff(briefs, name, out, reviewers):
     """Every named reviewer approves this exact draft, one by one, and each approval is logged. One 'n' sends it back."""
-    core.completion(name, out)
-    for role in reviewers:
-        if not approve(role):
-            return False
-        baseline.log_approval(briefs, name, out, role)
-    return True
+    return core.sign(name, out, reviewers, lambda role, actor: baseline.log_approval(briefs, name, out, role, actor), approve)
 
 
 # ---- step 5 helpers: git, scope and the change set --------------------------------------------------------------
@@ -702,7 +697,7 @@ def run_step(name, files, repo=None):
                         "ignored. Reply with the complete updated document, same sections.")
         if gap := "\n".join(filter(None, gaps)):  # one automatic repair pass; the human still sees what comes out
             text = need_document(name, core.repair(ask, "coder", name, task, note, text, gap))
-            if left := CHECKS[name](briefs, text, repo):
+            if left := core.both(CHECKS[name](briefs, text, repo), false_approval(None, text)):
                 core.still_wrong(left)
         out.write_text(text)
         if flags:

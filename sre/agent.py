@@ -412,7 +412,7 @@ def run_step(name, files, incident=None):
         if gap := "\n".join(filter(None, gaps)):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))
             text = C.need_document(name, core.repair(ask, "sre", name, head, note, text, gap), "Status")
-            if left := CHECKS[name](briefs, text, source):
+            if left := core.both(CHECKS[name](briefs, text, source), false_approval(None, text)):
                 core.still_wrong(left)
         if name == "context":
             text = re.sub(r"(?ms)^## Documentation gaps found by the system\n.*?(?=^## |\Z)", "", text).rstrip() + "\n\n" + computed_gaps(text, [d.name for d in docs]) + "\n"

@@ -281,7 +281,7 @@ def run_step(name, files, repo=None, base=None):
         if gap := "\n".join(filter(None, gaps)):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))  # visible in the page log, so the prompts can be tuned to avoid it
             text = C.need_document(name, core.repair(ask, "review", name, head, note, text, gap))
-            if left := ((check(briefs, text, repo) if name != "context" else check_context(briefs, text, repo, ticket)) if (check or name == "context") else ""):
+            if left := core.both((check(briefs, text, repo) if name != "context" else check_context(briefs, text, repo, ticket)) if (check or name == "context") else "", false_approval(None, text)):
                 core.still_wrong(left)
         out.write_text(text)
         if C.signoff(briefs, name, out, reviewers):

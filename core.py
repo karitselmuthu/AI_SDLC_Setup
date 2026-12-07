@@ -1,5 +1,6 @@
 """Shared plumbing for all agents: run one agent via the `claude` CLI with its own role,
 tool limits and session, plus the human-approval prompt. Each agent registers itself in AGENTS."""
+import getpass
 import hashlib
 import json
 import os
@@ -119,6 +120,11 @@ def headings(text):
     return [h.strip().lower() for h in re.findall(r"(?m)^#{2,3} +(.+?)\s*$", text)]
 
 
+def both(*parts):
+    """The problems that remain after a repair, from every check that applies to the draft."""
+    return "\n".join(p for p in parts if p)
+
+
 def still_wrong(left):
     """What a step prints when the draft still fails its checks after the one repair; also noted so the completion record says the step is not met."""
     print("STILL WRONG after the repair pass. Send it back with feedback before approving:", str(left)[:300].replace("\n", " "))
@@ -140,6 +146,7 @@ def completion(step, out):
         unmet.append("the document is missing or empty")
     trace("completion", of=step, met=not unmet, unmet=unmet, sections_missing=missing[:8],
           output=dict(file=p.name, sha256=hashlib.sha256(text.encode()).hexdigest()[:16], bytes=len(text.encode())))
+    return unmet
 
 
 def runs(agent=None, step=None):
@@ -325,6 +332,8 @@ def repair(ask_fn, agent, step, prompt, note, text, gap):
     trace("check_failed", fingerprint=fingerprint(gap), seen_before=seen, found=" ".join(gap.split())[:300])
     if seen >= REPEAT_LIMIT:
         trace("repair_refused", reason="the same failure was already recorded " + str(seen) + " times")
+        if RUN:
+            RUN.setdefault("unmet", []).append(" ".join(gap.split())[:300])
         print(f"REPEATED FAILURE: the same check has rejected this step {seen} time(s) before, so no further automatic repair is tried. A person must decide: {gap[:200]}".replace("\n", " "))
         return text
     FRESH[agent] = True
@@ -348,8 +357,61 @@ def feedback(agent, step, text):
 def approve(who):
     trace("approval_requested", role=who)
     ok = input(f"[{who}] approve? [y/N] ").strip().lower() == "y"
-    trace("approval_asked", role=who, approved=ok)
+    LAST["actor"] = approver()
+    trace("approval_asked", role=who, approved=ok, actor=LAST["actor"])
     return ok
+
+
+# ---- approval rules enforced in code: a draft whose checks are not met cannot be approved, and one person cannot approve two roles of the same step --------------
+LAST = {"actor": ""}  # who answered the last approval prompt
+MAX_DUTY_CONFLICTS = 3  # after this many attempts by the same person the draft is sent back instead of asking again
+
+
+def approver():
+    """Who is answering: the name the page wrote beside the answer (SDLC_APPROVER_FILE), else SDLC_APPROVER, else the computer's user. Names are declared, not proven."""
+    if f := os.environ.get("SDLC_APPROVER_FILE"):
+        try:
+            if name := str(json.loads(pathlib.Path(f).read_text()).get("name") or "").strip():
+                return name[:60]
+        except (OSError, ValueError, AttributeError):
+            pass
+    return (os.environ.get("SDLC_APPROVER") or getpass.getuser()).strip()[:60]
+
+
+def sign(name, out, roles, log, ask=None):
+    """The approval loop shared by every agent. Before anyone is asked: if the draft's checks are not met, approval is blocked (set SDLC_BLOCK_UNMET=0 to turn that off) and
+    the draft can only be sent back. Then each role is asked in turn; if the same person already approved another role of this step, that role is asked again for someone else
+    (set SDLC_SEPARATION=0 to turn that off). `log(role, actor)` records an approval; `ask` is the agent's approve function."""
+    ask = ask or approve
+    unmet = completion(name, out)
+    if unmet and os.environ.get("SDLC_BLOCK_UNMET", "1") != "0":
+        why = "; ".join(unmet)[:160]
+        print(f"APPROVAL BLOCKED: the checks for {name} are not met ({why}). It cannot be approved. Send it back with feedback.")
+        trace("approval_blocked", of=name, unmet=unmet)
+        audit.log("approval_blocked", RUN.get("agent", "-"), name, "; ".join(unmet)[:200], "checks not met")
+        ask(f"BLOCKED: checks not met ({why}). Approval is not possible; send it back")  # the page shows this; any answer sends the draft back
+        return False
+    done = {}  # person -> the role they approved
+    for role in roles:
+        label, tries = role, 0
+        while True:
+            LAST["actor"] = ""
+            if not ask(label):
+                return False
+            actor = LAST["actor"]
+            if not actor or actor not in done or os.environ.get("SDLC_SEPARATION", "1") == "0":
+                break
+            tries += 1
+            trace("duty_conflict", role=role, actor=actor, already=done[actor])
+            audit.log("duty_conflict", actor, "approve", f"{name}:{role}", f"already approved {done[actor]}")
+            print(f"SEPARATION OF DUTIES: {actor} already approved '{done[actor]}' for {name}. A different person must approve '{role}'.")
+            if tries >= MAX_DUTY_CONFLICTS:
+                print("No different approver answered. The draft is sent back.")
+                return False
+            label = f"{role} (SEPARATION OF DUTIES: {actor} already approved another role of this step; a different person must answer)"
+        done[actor or role] = role
+        log(role, actor)
+    return True
 
 
 def sh(cmd):

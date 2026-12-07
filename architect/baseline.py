@@ -17,12 +17,12 @@ def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
-def log_approval(briefs, step, path, reviewer):
-    """Record that a human approved this exact file content (the hash pins the content)."""
+def log_approval(briefs, step, path, reviewer, actor=""):
+    """Record that a human approved this exact file content (the hash pins the content). `actor` is the name of the person who answered (declared, not proven)."""
     path = pathlib.Path(path)
     with (pathlib.Path(briefs) / "approvals.log").open("a") as f:
-        f.write(json.dumps(dict(step=step, file=path.name, sha256=sha256(path), reviewer=reviewer)) + "\n")
-    audit.log("approval", reviewer, "approve", f"{step}:{path.name}", sha256(path)[:16], where=audit.near(briefs))
+        f.write(json.dumps(dict(step=step, file=path.name, sha256=sha256(path), reviewer=reviewer, **({"actor": actor} if actor else {}))) + "\n")
+    audit.log("approval", reviewer, "approve", f"{step}:{path.name}", sha256(path)[:16] + (f" by {actor}" if actor else ""), where=audit.near(briefs))
 
 
 def log_skip(briefs, step, path, person, reason):

@@ -475,7 +475,7 @@ def run_step(name, files, repo=None, aws_file=None):
         if gap := "\n".join(filter(None, gaps)):
             print("repair pass (one extra model call):", gap[:300].replace("\n", " "))
             text = with_aws(C.need_document(name, core.repair(ask, "release", name, head, note, text, gap), "Status"), prof, briefs)
-            if left := CHECKS[name](briefs, text, None, source):
+            if left := core.both(CHECKS[name](briefs, text, None, source), false_approval(None, re.sub(r"(?ms)^## Approvals stated in the request\n.*?(?=^## |\Z)", "", text))):
                 core.still_wrong(left)
         if name == "plan":
             n = len(list((briefs / "history").glob("release-plan.*.md"))) + 1 if (briefs / "history").exists() else 1

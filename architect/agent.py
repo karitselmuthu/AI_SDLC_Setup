@@ -181,7 +181,7 @@ def run_step(name, files):
                         "Reply with the complete updated document, same sections.")
         if gap := "\n".join(filter(None, gaps)):  # one automatic repair pass; the human still sees what comes out
             text = core.repair(ask, "architect", name, task, note, text, gap)
-            if left := CHECKS.get(name, lambda *_: "")(briefs, text):
+            if left := core.both(CHECKS.get(name, lambda *_: "")(briefs, text), false_approval(briefs, text)):
                 core.still_wrong(left)
         out.write_text(text)
         if flags:
@@ -198,12 +198,7 @@ def run_step(name, files):
 def signoff(briefs, name, out, reviewer):
     """Every named reviewer approves this exact draft, one by one, and each approval is logged (the ledger step 11
     relies on). One 'n' sends it back. Approval lives here, in code a source document cannot reach."""
-    core.completion(name, out)
-    for role in [reviewer] if isinstance(reviewer, str) else reviewer:
-        if not approve(role):
-            return False
-        baseline.log_approval(briefs, name, out, role)
-    return True
+    return core.sign(name, out, [reviewer] if isinstance(reviewer, str) else reviewer, lambda role, actor: baseline.log_approval(briefs, name, out, role, actor), approve)
 
 
 def qualify(files): run_step("qualify", files)    # 1. opportunity brief
