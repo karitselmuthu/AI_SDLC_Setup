@@ -203,6 +203,7 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
 .toast{background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:10px;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.2);transition:opacity .3s,transform .3s}
 .toast.error{background:var(--bad);color:var(--okInk)}.toast.ok{background:var(--ok);color:var(--okInk)}
 .toast.out{opacity:0;transform:translateY(8px)}
+.viewer #newBtn,.viewer #everyCard,.viewer #setup{display:none!important}
 .agentuser #newBtn,.agentuser #everyCard,.agentuser #setup,.agentuser #hideBtn,.agentuser #usersBtn{display:none!important}
 #loginView{position:fixed;inset:0;background:var(--bg,#f6f7f9);display:flex;align-items:center;justify-content:center;z-index:50}
 #loginView form{background:var(--card,#fff);border:1px solid var(--line,#d9dde3);border-radius:14px;padding:26px;min-width:min(380px,92vw);display:flex;flex-direction:column;gap:10px}
@@ -236,8 +237,10 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
   <div class="muted" style="margin-bottom:8px">An administrator may do everything. An approver belongs to one agent and may only approve or send back that agent's prompts.</div>
   <div id="usersBody"></div>
   <form id="userForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:12px"><label>Name<input id="unName" required></label><label>Password (10+ characters)<input id="unPass" type="password" autocomplete="new-password" required></label>
-    <label>Kind<select id="unKind"><option value="admin">Administrator</option><option value="triage">Work Intake approver</option><option value="architect">Architect approver</option><option value="coder">Coder approver</option><option value="qa">QA approver</option><option value="review">Review approver</option><option value="release">Release approver</option><option value="sre">SRE approver</option></select></label>
-    <button class="primary" type="submit">Create user</button></form><div class="err" id="unErr"></div></div></dialog>
+    <label>Kind<select id="unKind"><option value="admin">Administrator</option><option value="viewer">Viewer (read only)</option><option value="triage">Work Intake approver</option><option value="architect">Architect approver</option><option value="coder">Coder approver</option><option value="qa">QA approver</option><option value="review">Review approver</option><option value="release">Release approver</option><option value="sre">SRE approver</option></select></label>
+    <label>Roles (approvers only)<select id="unRoles" multiple size="4" title="Leave nothing selected for all roles of the agent"></select></label>
+    <label>Projects<select id="unProjects" multiple size="4" title="Leave nothing selected for all projects"></select></label>
+    <button class="primary" type="submit">Create user</button></form><div class="muted">Roles and projects: select none for no limit. Hold Ctrl or Cmd to select several. A viewer reads only and never approves.</div><div class="err" id="unErr"></div></div></dialog>
 
 <div class="layout">
 <aside class="side" aria-label="Projects">
@@ -342,7 +345,7 @@ async function boot(){try{me=await api("GET","/api/me")}catch(e){return}
  const who=$("whoBox");who.replaceChildren();
  if(!me.auth){who.append(h("span",{class:"muted",title:me.setup,style:"color:var(--warn)"},"Open mode: no users yet."),h("button",{class:"ghost sm",onclick:()=>{$("suErr").textContent="";$("setupDlg").showModal()}},"Set up the first administrator"));return}
  if(!me.user){showLogin();return}
- document.body.classList.toggle("agentuser",me.user.kind!=="admin");if(me.user.kind!=="admin"&&location.hash==="#new")showHome();
+ document.body.classList.toggle("agentuser",me.user.kind!=="admin");document.body.classList.toggle("viewer",me.user.kind==="viewer");if(me.user.kind!=="admin"&&location.hash==="#new")showHome();
  if(me.user.must_change){showPw(true);return}
  who.append(h("span",{},"Signed in as ",h("b",{},me.user.name)," · ",me.user.label),...(me.user.kind==="admin"?[h("button",{class:"ghost sm",id:"usersBtn",onclick:openUsers},"Users")]:[]),h("button",{class:"ghost sm",onclick:()=>showPw(false)},"Change password"),
   h("button",{class:"ghost sm",title:"Ends every session of yours, on every browser",onclick:async()=>{try{await api("POST","/api/logout-all",{})}catch(_){}location.reload()}},"Sign out everywhere"),h("button",{class:"ghost sm",onclick:async()=>{try{await api("POST","/api/logout",{})}catch(_){}location.reload()}},"Sign out"))}
@@ -356,12 +359,23 @@ $("setupForm").onsubmit=async ev=>{ev.preventDefault();$("suErr").textContent=""
 $("opTokBtn").onclick=async()=>{if(!confirm("Issue a new operator token? The current one stops working at once."))return;try{const r=await api("POST","/api/operator-token",{});$("opTok").replaceChildren(h("code",{style:"user-select:all;word-break:break-all"},r.token),h("div",{class:"muted"},r.note))}catch(e){$("unErr").textContent=e.message}};
 $("loginForm").onsubmit=async ev=>{ev.preventDefault();$("lerr").textContent="";try{await api("POST","/api/login",{username:$("luser").value.trim(),password:$("lpass").value});location.reload()}catch(e){$("lerr").textContent=e.message}};
 async function openUsers(){$("unErr").textContent="";try{const us=await api("GET","/api/users");
- $("usersBody").replaceChildren(h("table",{class:"usage"},h("tr",{},...["Name","Kind","Status",""].map(x=>h("th",{},x))),...us.map(u=>h("tr",{},h("td",{},u.name),h("td",{},u.kind==="admin"?"Administrator":u.agent+" approver"),h("td",{},u.disabled?"disabled":"enabled"),
+ $("usersBody").replaceChildren(h("table",{class:"usage"},h("tr",{},...["Name","Kind","Status",""].map(x=>h("th",{},x))),...us.map(u=>h("tr",{},h("td",{},u.name),h("td",{},u.kind==="admin"?"Administrator":u.kind==="viewer"?"Viewer":u.agent+" approver",u.roles?h("div",{class:"muted"},"Roles: "+u.roles.join(", ")):"",u.projects?h("div",{class:"muted"},"Projects: "+(u.projects.join(", ")||"none")):""),h("td",{},u.disabled?"disabled":"enabled"),
   h("td",{},h("button",{class:"ghost sm",onclick:async()=>{try{await api("POST",`/api/users/${encodeURIComponent(u.name)}/${u.disabled?"enable":"disable"}`,{});openUsers()}catch(e){$("unErr").textContent=e.message}}},u.disabled?"Enable":"Disable"),
+   ...(u.kind==="admin"?[]:[h("button",{class:"ghost sm",style:"margin-left:6px",title:"Roles and projects this user reaches (comma separated; empty or 'all' for no limit)",onclick:async()=>{
+     const split=t=>t===null?undefined:(!t.trim()||t.trim()==="all")?null:t.split(",").map(x=>x.trim()).filter(Boolean);const body={};
+     if(u.kind==="agent"){const r=split(prompt("Roles (comma separated, 'all' for every role of the agent)",(u.roles||[]).join(", ")||"all"));if(r!==undefined)body.roles=r}
+     const p=split(prompt("Project ids (comma separated, 'all' for every project)",u.projects?u.projects.join(", "):"all"));if(p!==undefined)body.projects=p;
+     try{await api("POST",`/api/users/${encodeURIComponent(u.name)}/access`,body);openUsers()}catch(e){$("unErr").textContent=e.message}}},"Edit access")]),
    h("button",{class:"ghost sm",style:"margin-left:6px",onclick:async()=>{const pw=prompt("New password for "+u.name+" (10+ characters)");if(!pw)return;try{await api("POST",`/api/users/${encodeURIComponent(u.name)}/password`,{password:pw});toast("Password changed.","ok")}catch(e){$("unErr").textContent=e.message}}},"New password"))))));
+ try{const roles=await api("GET","/api/roles"),ps=await api("GET","/api/projects");window.ROLES=roles;
+  $("unProjects").replaceChildren(...ps.map(p=>h("option",{value:p.id},p.name)));fillRoles()}catch(_){}
  if(!$("usersDlg").open)$("usersDlg").showModal()}catch(e){toast(e.message,"error")}}
+function fillRoles(){const k=$("unKind").value,rs=(window.ROLES||{})[k]||[];$("unRoles").replaceChildren(...rs.map(r=>h("option",{value:r},r)));$("unRoles").disabled=!rs.length}
+$("unKind").onchange=fillRoles;
 $("usersClose").onclick=()=>$("usersDlg").close();
-$("userForm").onsubmit=async ev=>{ev.preventDefault();$("unErr").textContent="";const k=$("unKind").value;try{await api("POST","/api/users",{name:$("unName").value.trim(),password:$("unPass").value,kind:k==="admin"?"admin":"agent",agent:k==="admin"?null:k});$("unName").value=$("unPass").value="";openUsers()}catch(e){$("unErr").textContent=e.message}};
+const sel=id=>{const v=[...$(id).selectedOptions].map(o=>o.value);return v.length?v:null};
+$("userForm").onsubmit=async ev=>{ev.preventDefault();$("unErr").textContent="";const k=$("unKind").value;try{await api("POST","/api/users",{name:$("unName").value.trim(),password:$("unPass").value,kind:k==="admin"?"admin":k==="viewer"?"viewer":"agent",agent:k==="admin"||k==="viewer"?null:k,
+  roles:k==="admin"||k==="viewer"?undefined:sel("unRoles"),projects:k==="admin"?undefined:sel("unProjects")});$("unName").value=$("unPass").value="";openUsers()}catch(e){$("unErr").textContent=e.message}};
 boot();
 function toast(msg,kind="info",ms=5000){const t=h("div",{class:"toast "+kind,role:"status"},msg);$("toasts").append(t);setTimeout(()=>t.classList.add("out"),ms);setTimeout(()=>t.remove(),ms+400)}
 const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
@@ -539,6 +553,7 @@ async function stop(){try{await api("POST",`/api/projects/${cur}/stop`,{});await
 async function openDoc(agent,s){try{const d=await api("GET",`/api/projects/${cur}/doc?agent=${agent}&file=${encodeURIComponent(s.file)}`);$("dlgTitle").textContent=s.label+" ("+s.file+")";$("dlgBody").innerHTML=md(d.text);$("dlg").showModal()}catch(e){toast(e.message,"error")}}
 $("dlgClose").onclick=()=>$("dlg").close();
 async function needs(){const r=view.run,el=$("needs");if(!(r&&r.pending)){el.replaceChildren();needKey="";return}
+ if(me&&me.user&&me.user.kind==="viewer"){el.replaceChildren(h("div",{class:"card"},h("b",{},"Waiting for an approver: "),r.pending.role.split(" (")[0],h("div",{class:"muted"},"Your account can read but not approve.")));return}
  const key=r.agent+r.step+r.pending.role+r.log.length;if(key===needKey)return;needKey=key;
  const s=view.tracks[r.agent].steps.find(x=>x.name===r.step);let doc="";try{doc=(await api("GET",`/api/projects/${cur}/doc?agent=${r.agent}&file=${encodeURIComponent(s.file)}`)).text}catch(e){}
  const fb=h("textarea",{placeholder:"What should change? (required when you send it back)"});const err=h("div",{class:"err"});

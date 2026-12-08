@@ -2,9 +2,13 @@
 
     python3 web/users.py add NAME --admin          create an administrator (asks for the password)
     python3 web/users.py add NAME --agent architect  create an approver for one agent (triage architect coder qa review release sre)
+        optional: --roles "Lead solution architect,Account lead"   only those roles of the agent      --projects id1,id2   only those projects
+    python3 web/users.py add NAME --viewer          create a read-only user (optional --projects)
+    python3 web/users.py access NAME [--roles A,B] [--projects p1,p2]   change what an existing user may reach ("all" clears a restriction)
     python3 web/users.py list | disable NAME | enable NAME | passwd NAME
 
-Kinds: an **admin** may do everything on the page, including managing users. An **agent** user may only approve or send back the prompts of their own agent.
+Kinds: an **admin** may do everything on the page, including managing users. An **agent** user may only approve or send back the prompts of their own agent, optionally only for
+named roles of it, and optionally only in named projects. A **viewer** may read, in all projects or only named ones, and approve nothing.
 Passwords are kept only as salted scrypt hashes in web/users.json (owner-only, not pushed). While no user exists the page runs in its older open mode and says so;
 as soon as one exists, every request needs a signed-in session.
 """
@@ -29,6 +33,12 @@ SESSIONS = {}  # sha256(token) -> (name, expiry); kept in sessions.json beside t
 _LOADED = [None]  # the sessions file the dictionary was last read from
 FAILS = {}  # lower-cased name -> (count, locked until)
 _DUMMY = secrets.token_bytes(16)
+ROLES = {}  # agent -> the role names its steps ask for; the page fills this in so roles can be checked when a user is created
+
+
+def short(role):
+    """The role name without its explanation: 'Lead solution architect (technical correctness, ...)' -> 'Lead solution architect'."""
+    return (role or "").split(" (")[0].strip()
 
 
 def path():
@@ -97,11 +107,36 @@ def find(name):
 
 
 def public(u):
-    return dict(name=u["name"], kind=u["kind"], agent=u.get("agent"), disabled=bool(u.get("disabled")), created=u.get("created", ""), must_change=bool(u.get("must_change")))
+    return dict(name=u["name"], kind=u["kind"], agent=u.get("agent"), disabled=bool(u.get("disabled")), created=u.get("created", ""), must_change=bool(u.get("must_change")),
+                roles=u.get("roles"), projects=u.get("projects"))
 
 
 def label(u):
-    return "Administrator" if u["kind"] == "admin" else f"{u['agent']} approver"
+    if u["kind"] == "admin":
+        return "Administrator"
+    where = "" if u.get("projects") is None else f", {len(u['projects'])} project{'s' if len(u['projects']) != 1 else ''}"
+    if u["kind"] == "viewer":
+        return f"Viewer{where}"
+    roles = f" ({', '.join(u['roles'])})" if u.get("roles") else ""
+    return f"{u['agent']} approver{roles}{where}"
+
+
+def _clean_access(agent, roles, projects):
+    """Validated role and project lists: None means no restriction. Roles belong to the agent; project ids are checked by the caller that knows the projects."""
+    if roles is not None:
+        if not agent:
+            raise ValueError("Roles can only be given to an approver for one agent.")
+        roles = [short(r) for r in roles if short(r)]
+        known = ROLES.get(agent)
+        bad = [r for r in roles if known is not None and r not in known]
+        if bad:
+            raise ValueError(f"Not a role of the {agent} agent: {', '.join(bad)}. Its roles are: {', '.join(sorted(known))}.")
+        roles = sorted(set(roles)) or None
+    if projects is not None:
+        if not isinstance(projects, list) or any(not isinstance(x, str) or not x for x in projects):
+            raise ValueError("Projects must be a list of project ids.")
+        projects = sorted(set(projects))
+    return roles, projects
 
 
 def check_password(password):
@@ -109,21 +144,25 @@ def check_password(password):
         raise ValueError(f"The password must be at least {MIN_PASSWORD} characters.")
 
 
-def add(name, password, admin=False, agent=None, temporary=False):
-    """`temporary` is for a password an administrator chose for someone else: the person must change it when they first sign in."""
+def add(name, password, admin=False, agent=None, temporary=False, viewer=False, roles=None, projects=None):
+    """`temporary` is for a password an administrator chose for someone else: the person must change it when they first sign in. `roles` limits an approver to named roles of
+    their agent, `projects` limits an approver or viewer to named projects (None: no limit)."""
     if not NAME.fullmatch(name or ""):
         raise ValueError("A user name is 2 to 40 letters, digits, dots, dashes or underscores, starting with a letter or digit.")
-    if admin == bool(agent):
-        raise ValueError("A user is either an administrator or an approver for one agent, not both and not neither.")
+    if admin + viewer + bool(agent) != 1:
+        raise ValueError("A user is exactly one of: an administrator, a viewer, or an approver for one agent.")
     if agent and agent not in AGENTS:
         raise ValueError("The agent must be one of: " + ", ".join(AGENTS) + ".")
+    if admin and (roles is not None or projects is not None):
+        raise ValueError("An administrator reaches everything; roles and projects cannot be limited.")
+    roles, projects = _clean_access(agent, roles, projects)
     check_password(password)
     users = load()
     if find(name):
         raise ValueError("That user name is already taken.")
     salt = secrets.token_bytes(16)
-    users.append(dict(name=name, kind="admin" if admin else "agent", agent=None if admin else agent, salt=salt.hex(), hash=_hash(password, salt), disabled=False,
-                      created=time.strftime("%Y-%m-%dT%H:%M:%S"), must_change=bool(temporary)))
+    users.append(dict(name=name, kind="admin" if admin else "viewer" if viewer else "agent", agent=agent or None, roles=roles, projects=projects, salt=salt.hex(), hash=_hash(password, salt),
+                      disabled=False, created=time.strftime("%Y-%m-%dT%H:%M:%S"), must_change=bool(temporary)))
     save(users)
     return public(users[-1])
 
@@ -215,14 +254,43 @@ def logout(token):
     _save_sessions()
 
 
-def can_approve(u, run_agent):
-    """May this user answer a prompt of this agent? Administrators any; an agent user only their own agent."""
-    return bool(u) and (u["kind"] == "admin" or u.get("agent") == run_agent)
+_KEEP = object()
+
+
+def set_access(name, roles=_KEEP, projects=_KEEP):
+    """Change which roles and projects an existing user reaches (None removes a limit)."""
+    users = load()
+    u = next((x for x in users if x["name"].lower() == name.lower()), None)
+    if not u:
+        raise ValueError("No such user.")
+    if u["kind"] == "admin":
+        raise ValueError("An administrator reaches everything; there is nothing to limit.")
+    r, p = _clean_access(u.get("agent"), u.get("roles") if roles is _KEEP else roles, u.get("projects") if projects is _KEEP else projects)
+    u["roles"], u["projects"] = r, p
+    save(users)
+    return public(u)
+
+
+def can_approve(u, run_agent, role=""):
+    """May this user answer a prompt of this agent for this role? Administrators any; an agent user only their own agent and, if they have a role list, only those roles. A viewer never.
+    A question that has no role (a decision outside the approval prompts) is open only to an approver without a role limit."""
+    if not u or u["kind"] == "viewer":
+        return False
+    if u["kind"] == "admin":
+        return True
+    if u.get("agent") != run_agent:
+        return False
+    return not u.get("roles") or (bool(role) and short(role) in u["roles"])
+
+
+def can_see(u, pid):
+    """May this user open this project? Administrators all; others all unless they were given a project list."""
+    return bool(u) and (u["kind"] == "admin" or u.get("projects") is None or pid in u["projects"])
 
 
 def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
-    if not a or a[0] not in ("add", "list", "disable", "enable", "passwd"):
+    if not a or a[0] not in ("add", "list", "disable", "enable", "passwd", "access"):
         sys.exit(__doc__)
     cmd = a.pop(0)
     try:
@@ -234,6 +302,14 @@ def main(argv=None):
         if cmd in ("disable", "enable"):
             print(set_disabled(name, cmd == "disable"))
             return
+        if cmd == "access":
+            kw = {}
+            for flag, key in (("--roles", "roles"), ("--projects", "projects")):
+                if flag in a:
+                    v = a[a.index(flag) + 1]
+                    kw[key] = None if v == "all" else [x.strip() for x in v.split(",") if x.strip()]
+            print(set_access(name, **kw))
+            return
         pw = getpass.getpass("Password: ")
         if pw != getpass.getpass("Again: "):
             sys.exit("The two passwords differ.")
@@ -241,7 +317,8 @@ def main(argv=None):
             print(set_password(name, pw))
         else:
             agent = a[a.index("--agent") + 1] if "--agent" in a else None
-            print(add(name, pw, "--admin" in a, agent))
+            lst = lambda f: [x.strip() for x in a[a.index(f) + 1].split(",") if x.strip()] if f in a else None
+            print(add(name, pw, "--admin" in a, agent, viewer="--viewer" in a, roles=lst("--roles"), projects=lst("--projects")))
     except ValueError as e:
         sys.exit(str(e))
 

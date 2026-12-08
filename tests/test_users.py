@@ -29,8 +29,8 @@ def team():
 
 def test_a_user_is_an_admin_or_an_approver_for_one_known_agent():
     assert U.add("root", PW, admin=True)["kind"] == "admin"
-    assert U.add("arch", PW, agent="architect") == dict(name="arch", kind="agent", agent="architect", disabled=False, created=U.find("arch")["created"], must_change=False)
-    for kwargs, why in ((dict(admin=True, agent="qa"), "not both"), (dict(), "not neither"), (dict(agent="cook"), "agent must be one of")):
+    assert U.add("arch", PW, agent="architect") == dict(name="arch", kind="agent", agent="architect", disabled=False, created=U.find("arch")["created"], must_change=False, roles=None, projects=None)
+    for kwargs, why in ((dict(admin=True, agent="qa"), "exactly one"), (dict(), "exactly one"), (dict(agent="cook"), "agent must be one of")):
         with pytest.raises(ValueError, match=why):
             U.add("someone", PW, **kwargs)
     with pytest.raises(ValueError, match="already taken"):
@@ -195,7 +195,7 @@ def test_an_agent_user_can_answer_only_the_prompts_of_their_own_agent(web, team)
     assert web("POST", f"/api/projects/{pid}/run", dict(agent="architect", step="qualify"), headers=admin)[0] == 200
     wait(lambda: (web("GET", f"/api/projects/{pid}", headers=admin)[1].get("run") or {}).get("state") == "awaiting")
     st, body = web("POST", f"/api/projects/{pid}/respond", dict(answer="y"), headers=cookie("qa1"))
-    assert st == 403 and "its own agent" in body["error"]
+    assert st == 403 and "cannot answer" in body["error"]
     st, body = web("POST", f"/api/projects/{pid}/respond", dict(answer="y", approver="Forged Name"), headers=cookie("arch"))
     assert st == 200
     rows = [json.loads(x) for x in (app.PROJECTS / pid / "answers.log").read_text().splitlines()]
@@ -306,3 +306,127 @@ def test_the_page_has_the_setup_change_password_and_token_screens():
     html = (app.ROOT / "web" / "index.html").read_text()
     for needle in ("/api/setup", "/api/password", "/api/logout-all", "/api/operator-token", 'id="pwForm"', "must_change"):
         assert needle in html, needle
+
+
+# ---- Phase B: role-level approvers, project membership, viewers --------------------------------------------------------------------------------------
+
+def test_roles_and_projects_are_validated_and_shown_in_the_label():
+    got = U.add("lead", PW, agent="architect", roles=["Lead solution architect (technical correctness)"], projects=["b", "a"])
+    assert got["roles"] == ["Lead solution architect"] and got["projects"] == ["a", "b"]
+    assert U.label(U.find("lead")) == "architect approver (Lead solution architect), 2 projects"
+    for kwargs, why in ((dict(agent="architect", roles=["Cook"]), "Not a role of the architect"), (dict(viewer=True, roles=["Tech lead"]), "only be given to an approver"),
+                        (dict(admin=True, projects=["a"]), "reaches everything"), (dict(viewer=True, agent="qa"), "exactly one"), (dict(viewer=True, projects="a"), "list of project ids")):
+        with pytest.raises(ValueError, match=why):
+            U.add("x1", PW, **kwargs)
+    assert U.add("eye", PW, viewer=True)["kind"] == "viewer" and U.label(U.find("eye")) == "Viewer"
+
+
+def test_can_approve_follows_kind_agent_and_role():
+    U.add("root", PW, admin=True)
+    U.add("any", PW, agent="architect")
+    U.add("lead", PW, agent="architect", roles=["Lead solution architect"])
+    U.add("eye", PW, viewer=True)
+    f = U.find
+    assert U.can_approve(f("root"), "coder", "Tech lead") and U.can_approve(f("any"), "architect", "Legal reviewer") and not U.can_approve(f("any"), "coder", "Tech lead")
+    assert U.can_approve(f("lead"), "architect", "Lead solution architect (the design)") and not U.can_approve(f("lead"), "architect", "Legal reviewer") and not U.can_approve(f("lead"), "architect")
+    assert not U.can_approve(f("eye"), "architect", "Legal reviewer") and not U.can_approve(None, "architect")
+
+
+def test_can_see_follows_the_project_list():
+    U.add("root", PW, admin=True)
+    U.add("some", PW, agent="qa", projects=["p1"])
+    U.add("all", PW, viewer=True)
+    assert U.can_see(U.find("root"), "p9") and U.can_see(U.find("all"), "p9") and U.can_see(U.find("some"), "p1") and not U.can_see(U.find("some"), "p2")
+    assert not U.can_see(None, "p1")
+
+
+def test_set_access_changes_and_clears_limits_but_not_for_an_administrator():
+    U.add("root", PW, admin=True)
+    U.add("a1", PW, agent="architect", roles=["Legal reviewer"], projects=["p1"])
+    assert U.set_access("a1", projects=None)["projects"] is None and U.find("a1")["roles"] == ["Legal reviewer"]  # the one not named is kept
+    assert U.set_access("a1", roles=None)["roles"] is None
+    with pytest.raises(ValueError, match="reaches everything"):
+        U.set_access("root", projects=["p1"])
+    with pytest.raises(ValueError, match="No such user"):
+        U.set_access("ghost", projects=[])
+
+
+def test_a_project_member_sees_only_their_projects_and_others_look_missing(web, team):
+    root = cookie("root")
+    a = web("POST", "/api/projects", dict(name="Alpha project", description="Alpha is visible to the member."), headers=root)[1]["id"]
+    b = web("POST", "/api/projects", dict(name="Beta project", description="Beta is not visible to the member."), headers=root)[1]["id"]
+    assert web("POST", "/api/users", dict(name="mem", password=PW, kind="viewer", projects=[a]), headers=root)[0] == 200
+    assert web("POST", "/api/users", dict(name="ghostly", password=PW, kind="viewer", projects=["nope"]), headers=root)[0] == 404
+    U.set_password("mem", PW)  # the admin-chosen temporary password is replaced, so this test is about membership only
+    h = cookie("mem")
+    assert [r["id"] for r in web("GET", "/api/projects", headers=h)[1]] == [a]
+    assert web("GET", f"/api/projects/{a}", headers=h)[0] == 200
+    st, body = web("GET", f"/api/projects/{b}", headers=h)
+    assert st == 404 and body == web("GET", "/api/projects/never-existed", headers=h)[1]
+    assert web("POST", f"/api/projects/{b}/respond", dict(answer="y"), headers=h)[0] == 404
+    assert sorted(r["id"] for r in web("GET", "/api/projects", headers=root)[1]) == sorted([a, b])
+    assert web("POST", f"/api/projects/{b}/respond", dict(answer="y"), token=False, headers={"X-Token": app.OPERATOR_TOKEN})[0] == 400  # the operator token reaches it (nothing is waiting), not a 404
+
+
+def test_the_inbox_lists_only_member_projects(web, team, monkeypatch):
+    root = cookie("root")
+    a = web("POST", "/api/projects", dict(name="Inbox alpha", description="Visible to the member."), headers=root)[1]["id"]
+    b = web("POST", "/api/projects", dict(name="Inbox beta", description="Hidden from the member."), headers=root)[1]["id"]
+    monkeypatch.setattr(app, "inbox", lambda: [dict(project=a, roles=[]), dict(project=b, roles=[])])
+    U.add("mem", PW, agent="architect", projects=[a])
+    assert [x["project"] for x in web("GET", "/api/inbox", headers=cookie("mem"))[1]] == [a]
+    assert len(web("GET", "/api/inbox", headers=root)[1]) == 2
+
+
+def _waiting(web, root):
+    pid = web("POST", "/api/projects", dict(name="Role approvals", description="A prompt for one named role."), headers=root)[1]["id"]
+    web("POST", f"/api/projects/{pid}/run", dict(agent="architect", step="qualify"), headers=root)
+    wait(lambda: (web("GET", f"/api/projects/{pid}", headers=root)[1].get("run") or {}).get("state") == "awaiting")
+    return pid, app.MANAGER.current(pid).pending["role"]
+
+
+def test_a_role_limited_approver_answers_only_their_role_and_a_viewer_never(web, team):
+    root = cookie("root")
+    pid, role = _waiting(web, root)
+    other = next(r for r in U.ROLES["architect"] if r != U.short(role))
+    U.add("wrong", PW, agent="architect", roles=[other])
+    U.add("right", PW, agent="architect", roles=[U.short(role)])
+    U.add("eye", PW, viewer=True)
+    st, body = web("POST", f"/api/projects/{pid}/respond", dict(answer="y"), headers=cookie("wrong"))
+    assert st == 403 and U.short(role) in body["error"]
+    st, body = web("POST", f"/api/projects/{pid}/respond", dict(answer="y"), headers=cookie("eye"))
+    assert st == 403
+    assert web("POST", f"/api/projects/{pid}/respond", dict(answer="y"), headers=cookie("right"))[0] == 200
+
+
+def test_viewers_read_but_cannot_change_anything(web, team):
+    root = cookie("root")
+    pid = web("POST", "/api/projects", dict(name="Viewer sees", description="Read only viewer project."), headers=root)[1]["id"]
+    U.add("eye", PW, viewer=True)
+    h = cookie("eye")
+    assert web("GET", f"/api/projects/{pid}", headers=h)[0] == 200
+    for path in ("docs", "settings", "run", "stop", "respond"):
+        assert web("POST", f"/api/projects/{pid}/{path}", {"answer": "y"}, headers=h)[0] == 403, path
+    assert web("POST", "/api/projects", dict(name="Nope nope", description="x"), headers=h)[0] == 403
+
+
+def test_the_admin_sets_access_for_an_existing_user_and_it_is_audited(web, team):
+    root = cookie("root")
+    pid = web("POST", "/api/projects", dict(name="Access target", description="Access target for tests."), headers=root)[1]["id"]
+    st, out = web("POST", "/api/users/arch/access", dict(roles=["Legal reviewer"], projects=[pid]), headers=root)
+    assert st == 200 and out["roles"] == ["Legal reviewer"] and out["projects"] == [pid]
+    assert web("POST", "/api/users/arch/access", dict(projects=["nope"]), headers=root)[0] == 404
+    assert web("POST", "/api/users/arch/access", dict(roles=["Cook"]), headers=root)[0] == 400
+    assert web("POST", "/api/users/arch/access", dict(roles=None, projects=None), headers=cookie("arch"))[0] == 403
+    assert web("GET", "/api/roles", headers=root)[1]["architect"] and web("GET", "/api/roles", headers=cookie("arch"))[0] == 403
+
+
+def test_the_command_line_sets_access(tmp_path):
+    f = tmp_path / "u.json"
+    env = dict(os.environ, SDLC_USERS_FILE=str(f))
+    code = "import sys, getpass, runpy; getpass.getpass = lambda p='': 'a long enough password'; sys.argv = ['web/users.py'] + sys.argv[1:]; runpy.run_path('web/users.py', run_name='__main__')"
+    for args in (["add", "v1", "--viewer", "--projects", "p1,p2"], ["add", "a1", "--agent", "qa", "--roles", "QA lead"], ["access", "a1", "--projects", "p3"], ["access", "v1", "--projects", "all"]):
+        r = subprocess.run([sys.executable, "-c", code, *args], capture_output=True, text=True, env=env, cwd=app.ROOT, stdin=subprocess.DEVNULL)
+        assert r.returncode == 0, r.stderr
+    got = {u["name"]: u for u in json.loads(f.read_text())["users"]}
+    assert got["v1"]["kind"] == "viewer" and got["v1"]["projects"] is None and got["a1"]["roles"] == ["QA lead"] and got["a1"]["projects"] == ["p3"]

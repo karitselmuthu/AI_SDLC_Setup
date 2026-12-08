@@ -47,6 +47,7 @@ from coder import adapters  # noqa: E402
 
 PROJECTS = pathlib.Path(os.environ.get("SDLC_PROJECTS") or ROOT / "projects")
 MODS = {"architect": architect_agent, "coder": coder_agent, "review": review_agent, "qa": qa_agent, "release": release_agent, "sre": sre_agent, "triage": triage_agent}
+users.ROLES = {a: sorted({users.short(r) for s in m.STEPS.values() for r in s[2]}) for a, m in MODS.items()}  # the roles each agent's steps ask for, so an approver can be limited to some of them
 NEVER_AUTO = {("release", "promote"), ("sre", "remediate")}  # "Run all" never starts a production change; a person starts it, then authorizes the exact commands
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,70}$")
 UPLOAD_EXT = {".md", ".txt", ".pdf", ".png", ".jpg", ".jpeg", ".csv", ".json", ".jsonl", ".log", ".yaml", ".yml", ".html"}
@@ -1436,6 +1437,12 @@ class Handler(BaseHTTPRequestHandler):
         if users.exists() and self.source != "operator" and not (self.user and self.user["kind"] == "admin"):
             raise PermissionError("Only an administrator can do this. Your account can approve or send back the prompts of its own agent.")
 
+    def _mine(self, items, key):
+        """Only the projects this user belongs to (everything for an administrator, the operator token, or while no users exist)."""
+        if not users.exists() or self.source == "operator":
+            return items
+        return [x for x in items if users.can_see(self.user, x[key])]
+
     def _guard(self, post):
         self.user, self.source = None, "page"
         host = self.headers.get("Host", "")
@@ -1465,6 +1472,10 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/") and path not in open_paths and not self.user and self.source != "operator":
                 self._send(401, {"error": "Sign in first."})
                 return False
+            pm = re.match(r"/api/projects/([^/]+)", path)
+            if pm and self.source != "operator" and self.user and not users.can_see(self.user, pm.group(1)):
+                self._send(404, {"error": "No such project."})  # same answer as for a project that does not exist: membership is not leaked
+                return False
             if self.user and self.user.get("must_change") and path.startswith("/api/") and path not in ("/api/me", "/api/password", "/api/logout", "/api/logout-all"):
                 self._send(403, {"error": "Change your password first: an administrator set it for you.", "must_change": True})
                 return False
@@ -1483,14 +1494,16 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/users":
                 self._need_admin()
                 return self._send(200, [users.public(x) for x in users.load()])
+            if u.path == "/api/roles":
+                self._need_admin()
+                return self._send(200, users.ROLES)
             if u.path == "/api/projects":
-                items = project_rows()
-                return self._send(200, items)
+                return self._send(200, self._mine(project_rows(), "id"))
             m = re.fullmatch(r"/api/projects/([^/]+)/evidence", u.path)
             if m:
                 return self._send(200, evidence(m.group(1)))
             if u.path == "/api/inbox":
-                return self._send(200, inbox())
+                return self._send(200, self._mine(inbox(), "project"))
             m = re.fullmatch(r"/api/projects/([^/]+)", u.path)
             if m:
                 return self._send(200, project_view(m.group(1)))
@@ -1547,10 +1560,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"token": token, "note": "Shown once. Scripts send it as the X-Token header. It stops working at the next server start, or when a new one is issued."})
             if u == "/api/users":
                 self._need_admin()
-                made = users.add(data.get("name", ""), data.get("password", ""), data.get("kind") == "admin", data.get("agent") or None, temporary=True)
-                audit.log("user", self.who(), "create", made["name"], f"{made['kind']} {made['agent'] or ''}".strip())
+                kind, projects = data.get("kind"), data.get("projects")
+                for x in projects or []:
+                    pdir(x)  # a project list may only name projects that exist
+                made = users.add(data.get("name", ""), data.get("password", ""), kind == "admin", data.get("agent") or None, temporary=True, viewer=kind == "viewer",
+                                 roles=data.get("roles"), projects=projects)
+                audit.log("user", self.who(), "create", made["name"], f"{made['kind']} {made['agent'] or ''} roles={made['roles'] or 'all'} projects={made['projects'] if made['projects'] is not None else 'all'}".strip())
                 retire_operator_token_file()
                 return self._send(200, made)
+            m = re.fullmatch(r"/api/users/([^/]+)/access", u)
+            if m:
+                self._need_admin()
+                for x in data.get("projects") or []:
+                    pdir(x)
+                kw = {k: data[k] for k in ("roles", "projects") if k in data}
+                out = users.set_access(m.group(1), **kw)
+                audit.log("user", self.who(), "access", m.group(1), f"roles={out['roles'] or 'all'} projects={out['projects'] if out['projects'] is not None else 'all'}")
+                return self._send(200, out)
             m = re.fullmatch(r"/api/users/([^/]+)/(disable|enable|password)", u)
             if m:
                 self._need_admin()
@@ -1599,14 +1625,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"started": step})
             run = MANAGER.current(pid)
             if act == "respond":
+                if users.exists() and self.source != "operator" and self.user["kind"] == "viewer":
+                    raise PermissionError("A viewer can read but not approve or send back.")
                 if data.get("answer") not in ("y", "n") or not run:
                     raise ValueError("Nothing is waiting for an answer.")
                 if data["answer"] == "n" and not (data.get("feedback") or "").strip():
                     raise ValueError("Say what should change when you send a draft back.")
                 role = (run.pending or {}).get("role", "")
                 if users.exists() and self.source != "operator":
-                    if not users.can_approve(self.user, run.agent):
-                        raise PermissionError(f"Your account ({users.label(self.user)}) can only answer prompts of its own agent, not the {run.agent} agent's.")
+                    blocked = role.startswith("BLOCKED")  # a blocked prompt can only be sent back, whoever answers it
+                    if not users.can_approve(self.user, run.agent, role="" if blocked and not self.user.get("roles") else (self.user["roles"][0] if blocked else role)):
+                        raise PermissionError(f"Your account ({users.label(self.user)}) cannot answer this prompt ({users.short(role) or 'no role'}, {run.agent} agent).")
                     declared = self.user["name"]  # proven by the sign-in, not typed
                 else:
                     declared = data.get("approver") or ""
