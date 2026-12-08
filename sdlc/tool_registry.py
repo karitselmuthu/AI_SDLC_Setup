@@ -1,9 +1,9 @@
 """The one list of what every agent's model call may do: tools, allowed commands, permission mode and the denied patterns that apply to all, with the policy hash the run record
 carries on every model call. The checked-in copy is tool_registry.json; a test fails when an agent's policy differs from it, so a change of permissions is a visible, reviewed diff.
 
-    python3 tool_registry.py            print the table
-    python3 tool_registry.py write      rewrite tool_registry.json from the code (after a deliberate change)
-    python3 tool_registry.py check      exit 1 if the code differs from tool_registry.json
+    python3 -m sdlc.tool_registry            print the table
+    python3 -m sdlc.tool_registry write      rewrite sdlc/tool_registry.json from the code (after a deliberate change)
+    python3 -m sdlc.tool_registry check      exit 1 if the code differs from sdlc/tool_registry.json
 """
 import importlib
 import json
@@ -11,7 +11,9 @@ import pathlib
 import subprocess
 import sys
 
-import core
+if __package__ in (None, ""):  # run as a script (python3 sdlc/tool_registry.py): make the repository root importable
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from sdlc import core  # noqa: E402
 
 FILE = pathlib.Path(__file__).resolve().parent / "tool_registry.json"
 MODULES = ("triage", "architect", "coder", "qa", "review", "release", "sre")
@@ -19,7 +21,7 @@ MODULES = ("triage", "architect", "coder", "qa", "review", "release", "sre")
 
 def registry():
     """The policies as the code defines them, read in a fresh interpreter: a run sets the allowed commands of the coder and QA test steps per repository, which is not part of the definition."""
-    out = subprocess.run([sys.executable, str(pathlib.Path(__file__).resolve()), "json"], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, cwd=str(FILE.parent)).stdout
+    out = subprocess.run([sys.executable, "-m", "sdlc.tool_registry", "json"], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, cwd=str(FILE.parent.parent)).stdout
     return json.loads(out)
 
 

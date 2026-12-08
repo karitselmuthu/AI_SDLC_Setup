@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-import core
+from sdlc import core
 from coder import agent as C
 from qa import agent as Q
 

@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-import core
+from sdlc import core
 from test_users import U, PW, cookie  # noqa: F401
 from test_users import web  # noqa: F401
 from test_web import wait

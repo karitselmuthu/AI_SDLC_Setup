@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-import core
+from sdlc import core
 from architect import baseline
 from coder import adapters, agent, diffscan, stack
 

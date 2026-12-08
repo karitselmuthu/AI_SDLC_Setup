@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-import skipplan
+from sdlc import skipplan
 from architect import agent as A, baseline
 from qa import agent as Q
 from test_web import web, new, view, step, run, awaiting, app, wait  # noqa: F401

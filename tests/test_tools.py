@@ -3,8 +3,8 @@ import json
 import subprocess
 import sys
 
-import core
-import tool_registry
+from sdlc import core
+from sdlc import tool_registry
 
 RESULT = dict(type="result", result="## Status\nok", total_cost_usd=0.01, num_turns=3, usage={}, permission_denials=[dict(tool_name="Bash", tool_input=dict(command="git push origin main"))])
 STREAM = "\n".join(json.dumps(x) for x in (
@@ -80,5 +80,5 @@ def test_the_registry_differences_name_the_agent_that_changed():
 
 
 def test_the_command_line_check_passes_on_the_checked_in_file():
-    r = subprocess.run([sys.executable, str(tool_registry.FILE.parent / "tool_registry.py"), "check"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-m", "sdlc.tool_registry", "check"], capture_output=True, text=True, cwd=str(tool_registry.FILE.parent.parent))
     assert r.returncode == 0 and "matches" in r.stdout

@@ -32,9 +32,9 @@ HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "coder" if os.environ.get("S
 PROMPTS = CODE.parent / "docs" / "coder"  # the prompt for each step, and samples/
 sys.path.insert(0, str(CODE.parent))  # so `import core` works when run as a script
 
-import audit  # noqa: E402
-import core  # noqa: E402
-from core import approve, ask, flagged, false_approval  # noqa: E402
+from sdlc import audit  # noqa: E402
+from sdlc import core  # noqa: E402
+from sdlc.core import approve, ask, flagged, false_approval  # noqa: E402
 from architect import baseline  # noqa: E402
 from coder import adapters, diffscan, handoff, stack  # noqa: E402  (the generic approval ledger: log_approval and problems)
 

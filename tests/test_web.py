@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-import audit
+from sdlc import audit
 from architect import agent as A, baseline
 from coder import agent as C
 import test_handoff as TH

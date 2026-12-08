@@ -9,7 +9,7 @@ import json
 import pathlib
 import re
 
-import core
+from sdlc import core
 
 SEVERITY = ("high", "medium", "low", "info")
 CONFIDENCE = ("high", "medium", "low")

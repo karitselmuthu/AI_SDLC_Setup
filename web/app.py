@@ -37,12 +37,12 @@ from release import agent as release_agent  # noqa: E402
 from sre import agent as sre_agent  # noqa: E402
 from triage import agent as triage_agent  # noqa: E402
 from review import agent as review_agent  # noqa: E402
-import audit  # noqa: E402
-import chain  # noqa: E402
-import skipplan  # noqa: E402
+from sdlc import audit  # noqa: E402
+from sdlc import chain  # noqa: E402
+from sdlc import skipplan  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import metrics  # noqa: E402  (web/metrics.py: metrics and alerts from the run records)
-import tool_registry  # noqa: E402  (tool_registry.py at the project root: what every agent's model call may do)
+from sdlc import tool_registry  # noqa: E402  (tool_registry.py at the project root: what every agent's model call may do)
 import notify  # noqa: E402  (web/notify.py: email notices)
 import users  # noqa: E402  (web/users.py: sign-in, sessions, the two kinds of user)
 from http.cookies import SimpleCookie  # noqa: E402

@@ -3,8 +3,8 @@ import json
 import subprocess
 import sys
 
-import core
-import subagents as S
+from sdlc import core
+from sdlc import subagents as S
 
 
 def reply(d):

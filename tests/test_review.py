@@ -5,8 +5,8 @@ import subprocess
 
 import pytest
 
-import core
-import skipplan
+from sdlc import core
+from sdlc import skipplan
 from coder import agent as C
 from review import agent as R
 

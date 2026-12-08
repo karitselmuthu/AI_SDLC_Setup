@@ -2,7 +2,7 @@ import pathlib
 
 import pytest
 
-import core
+from sdlc import core
 from architect import agent
 
 REAL_PROMPTS = agent.PROMPTS  # the real docs/architect folder, before any test redirects it

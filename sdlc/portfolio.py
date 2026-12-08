@@ -24,7 +24,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-CODE = pathlib.Path(__file__).resolve().parent
+CODE = pathlib.Path(__file__).resolve().parent.parent  # the repository root (this file is in sdlc/)
 ROOT = pathlib.Path(os.environ.get("SDLC_WORKSPACE") or CODE) / "portfolio"
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".idea", "site-packages", ".tox", ".mypy_cache"}
 SRC_EXT = {".py", ".ts", ".tsx", ".js", ".jsx", ".java", ".go", ".rs", ".rb", ".php", ".cs", ".kt", ".swift", ".sh", ".scala", ".cpp", ".c"}

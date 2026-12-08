@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-import core
+from sdlc import core
 from architect import baseline
 from coder import agent as C
 from triage import agent as T

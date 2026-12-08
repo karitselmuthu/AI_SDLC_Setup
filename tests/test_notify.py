@@ -105,7 +105,7 @@ def test_a_failed_send_is_audited_and_does_not_raise(monkeypatch):
     monkeypatch.setenv("SDLC_SMTP_PORT", "1")
     monkeypatch.setenv("SDLC_NOTIFY_TO", "a@example.test")
     N.waiting("p", "Proj", "qa", "scope", "QA lead (x)", wait=True)
-    assert "email failed" in __import__("audit").path().read_text()
+    assert "email failed" in __import__("sdlc.audit", fromlist=["x"]).path().read_text()
 
 
 def test_an_email_address_is_checked_and_shown_to_the_admin():

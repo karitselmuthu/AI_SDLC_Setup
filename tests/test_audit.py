@@ -1,6 +1,6 @@
 import json
 
-import audit
+from sdlc import audit
 from architect import baseline
 
 

@@ -27,9 +27,9 @@ HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "release" if os.environ.get(
 PROMPTS = CODE.parent / "docs" / "release"
 sys.path.insert(0, str(CODE.parent))
 
-import audit  # noqa: E402
-import core  # noqa: E402
-from core import ask, flagged, false_approval, approve  # noqa: E402
+from sdlc import audit  # noqa: E402
+from sdlc import core  # noqa: E402
+from sdlc.core import ask, flagged, false_approval, approve  # noqa: E402
 from architect import baseline  # noqa: E402
 from coder import agent as C, diffscan  # noqa: E402
 from qa import agent as Q  # noqa: E402

@@ -19,7 +19,7 @@ from email.message import EmailMessage
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import audit  # noqa: E402
+from sdlc import audit  # noqa: E402
 import users  # noqa: E402
 
 SENT = {}  # (project, agent, step, role, kind) -> time of the last notice

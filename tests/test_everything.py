@@ -77,7 +77,7 @@ def test_run_everything_chains_steps_through_the_page_and_stop_ends_it(web):
 
 
 def test_a_model_can_be_chosen_for_an_agent_whose_name_has_a_hyphen(monkeypatch):
-    import core
+    from sdlc import core
     monkeypatch.setenv("SDLC_MODEL_CODER_EDIT", "haiku")
     monkeypatch.delenv("SDLC_MODEL", raising=False)
     seen = {}

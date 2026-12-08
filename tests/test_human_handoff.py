@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-import core
+from sdlc import core
 from architect import baseline
 from coder import agent, handoff
 

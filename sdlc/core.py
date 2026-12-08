@@ -11,7 +11,7 @@ import sys
 import time
 import uuid
 
-import audit
+from sdlc import audit
 
 RO = "Read,Grep,Glob"
 DENY = ["Read(.env*)", "Edit(.env*)", "Write(.env*)", "Edit(.github/**)", "Write(.github/**)",
@@ -32,7 +32,7 @@ LEAN = ["--disable-slash-commands", "--strict-mcp-config", "--setting-sources", 
 
 def usage_log():
     root = os.environ.get("SDLC_WORKSPACE")
-    return pathlib.Path(root) / "usage.jsonl" if root else pathlib.Path(__file__).resolve().parent / "usage.jsonl"
+    return pathlib.Path(root) / "usage.jsonl" if root else ROOT / "usage.jsonl"
 
 
 def record(agent, d, secs, requested="", role=""):
@@ -232,7 +232,7 @@ def run_budget(agent):
 
 
 RUN_MAX_CALLS = 80  # model calls one step run may make (SDLC_RUN_MAX_CALLS overrides, 0 means no limit); a loop that keeps asking is stopped even when each call is cheap
-ROOT = pathlib.Path(__file__).resolve().parent
+ROOT = pathlib.Path(__file__).resolve().parent.parent  # the repository root (this file is in sdlc/)
 SUB = {"depth": 0, "n": 0, "usd": 0.0}  # subagents this step run has started and what they cost; reset when a traced run opens
 MAX_SUBAGENTS, SUBAGENT_BUDGET, SUBAGENT_CALL_USD, SUBAGENT_MODEL = 4, 1.0, "0.5", "haiku"
 SPENT = {"usd": 0.0, "calls": 0}  # what this process (one step run) has spent so far; reset when a traced run opens

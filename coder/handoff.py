@@ -14,7 +14,7 @@ import re
 import sys
 from datetime import datetime, timezone
 
-import audit
+from sdlc import audit
 
 REVIEWER = "Reviewer (a senior developer or designated reviewer, who makes the merge decision)"
 DECISIONS = {"approve": "approves merging", "changes": "requests changes", "reject": "rejects the change", "later": "has not decided"}

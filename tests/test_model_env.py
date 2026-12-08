@@ -1,4 +1,4 @@
-import core
+from sdlc import core
 
 
 def _run(monkeypatch, env):

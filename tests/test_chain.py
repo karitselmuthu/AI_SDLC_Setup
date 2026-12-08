@@ -1,7 +1,7 @@
 import json
 import subprocess
 
-import chain
+from sdlc import chain
 from test_web import app, baseline, new, step, view, web  # noqa: F401  (the web fixture and helpers)
 
 

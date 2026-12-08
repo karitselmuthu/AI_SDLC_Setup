@@ -1,5 +1,5 @@
 """The audit page: filtered rows from the page's log and every project's log, chain status, CSV export, administrators only (web/app.py audit_view)."""
-import audit
+from sdlc import audit
 
 from test_users import U, PW, cookie, team  # noqa: F401
 from test_users import web  # noqa: F401

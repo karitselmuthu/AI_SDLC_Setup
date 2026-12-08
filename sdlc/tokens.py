@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Token and cost report from usage.jsonl (written by core.ask for every model call).
-  python tokens.py [WORKSPACE_DIR]      default: this folder.   Shows each agent step: calls, input, cache, output tokens, cost, time."""
+  python3 -m sdlc.tokens [WORKSPACE_DIR]      default: the repository folder.   Shows each agent step: calls, input, cache, output tokens, cost, time."""
 import json
 import pathlib
 import sys
 from collections import defaultdict
 
-ws = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent
+ws = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent.parent
 log = ws / "usage.jsonl"
 rows = [json.loads(l) for l in log.read_text().splitlines() if l.strip()] if log.exists() else []
 if not rows:

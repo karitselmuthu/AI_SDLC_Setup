@@ -25,9 +25,9 @@ HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "review" if os.environ.get("
 PROMPTS = CODE.parent / "docs" / "review"
 sys.path.insert(0, str(CODE.parent))
 
-import core  # noqa: E402
-import subagents as S  # noqa: E402
-from core import ask, flagged, false_approval, approve  # noqa: E402
+from sdlc import core  # noqa: E402
+from sdlc import subagents as S  # noqa: E402
+from sdlc.core import ask, flagged, false_approval, approve  # noqa: E402
 from architect import baseline  # noqa: E402
 from coder import agent as C, diffscan  # noqa: E402
 from review import adapters  # noqa: E402

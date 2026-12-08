@@ -10,7 +10,7 @@ import pathlib
 import shutil
 from datetime import datetime, timezone
 
-import audit
+from sdlc import audit
 
 
 def sha256(path):

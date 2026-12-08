@@ -3,7 +3,7 @@ import json
 import subprocess
 import sys
 
-import core
+from sdlc import core
 
 REPLY = json.dumps(dict(type="result", result="finding", total_cost_usd=0.3, num_turns=1, usage={}))
 

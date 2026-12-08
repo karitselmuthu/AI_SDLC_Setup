@@ -2,7 +2,7 @@
 import json
 import subprocess
 
-import core
+from sdlc import core
 from architect import agent
 from test_architect import _setup, rules_file  # noqa: F401
 
@@ -215,7 +215,7 @@ def test_work_intake_records_a_run_when_started_from_the_command_line(tmp_path):
     f.write_text(json.dumps([{"id": "A-1", "title": "t", "description": "d"}]))
     env = dict(__import__("os").environ, SDLC_WORKSPACE=str(tmp_path / "ws"), SDLC_RUNS_LOG=str(tmp_path / "ws" / "runs.jsonl"))
     (tmp_path / "ws").mkdir()
-    r = subprocess.run(["python3", str(__import__("pathlib").Path(core.__file__).parent / "triage" / "agent.py"), "import", str(f)], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+    r = subprocess.run(["python3", str(core.ROOT / "triage" / "agent.py"), "import", str(f)], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
     rows = [json.loads(x) for x in (tmp_path / "ws" / "runs.jsonl").read_text().splitlines()]
     assert [x["event"] for x in rows] == ["start", "completion", "approval_requested", "end"] and rows[1]["met"] is True and rows[-1]["outcome"].startswith("error: EOFError") and rows[0]["agent"] == "triage" and rows[0]["inputs"][0]["sha256"], r.stderr[-300:]
 
@@ -351,7 +351,7 @@ import pytest  # noqa: E402
 def test_every_agent_records_a_run_from_the_command_line(tmp_path, agent_name, step):
     """Each agent is started in an empty workspace, so its gate stops it before any model call; the record still shows the start and why it stopped."""
     env = dict(__import__("os").environ, SDLC_WORKSPACE=str(tmp_path), SDLC_RUNS_LOG=str(tmp_path / "runs.jsonl"))
-    subprocess.run(["python3", str(pathlib.Path(core.__file__).parent / agent_name / "agent.py"), step], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
+    subprocess.run(["python3", str(core.ROOT / agent_name / "agent.py"), step], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
     rows = [json.loads(x) for x in (tmp_path / "runs.jsonl").read_text().splitlines()]
     assert [r["event"] for r in rows] == ["start", "end"] and rows[0]["agent"] == agent_name and rows[0]["step"] == step
     assert rows[-1]["outcome"].startswith("stopped:") and rows[0]["prompt_version"] and rows[0]["limits"]["usd"] > 0 and rows[0]["limits"]["calls"] > 0

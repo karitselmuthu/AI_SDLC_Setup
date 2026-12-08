@@ -6,7 +6,7 @@ import pathlib
 import pytest
 from datetime import datetime, timezone
 
-import portfolio as P
+from sdlc import portfolio as P
 
 NOW = datetime(2026, 12, 5, tzinfo=timezone.utc)
 

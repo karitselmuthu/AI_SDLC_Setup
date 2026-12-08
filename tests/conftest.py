@@ -16,7 +16,7 @@ def _corrections_log_in_tmp(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_run_leaks(tmp_path, monkeypatch):
     """A test that opens a run must not leak it into the next test, and run records go to the test's own folder."""
-    import core
+    from sdlc import core
     monkeypatch.setenv("SDLC_RUNS_LOG", str(tmp_path / "runs-test.jsonl"))
     yield
     core.RUN.clear()

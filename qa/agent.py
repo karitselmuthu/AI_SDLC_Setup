@@ -26,8 +26,8 @@ HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "qa" if os.environ.get("SDLC
 PROMPTS = CODE.parent / "docs" / "qa"
 sys.path.insert(0, str(CODE.parent))
 
-import core  # noqa: E402
-from core import approve, ask, flagged, false_approval  # noqa: E402
+from sdlc import core  # noqa: E402
+from sdlc.core import approve, ask, flagged, false_approval  # noqa: E402
 from architect import baseline  # noqa: E402
 from coder import adapters, agent as C  # noqa: E402  (the Coder's helpers: tables, git, snapshot, checks)
 
@@ -426,7 +426,7 @@ RETRIES = 2  # a failing check is re-run this many times so instability is seen;
 
 def run_recorded(repo, cmds):
     if os.environ.get("SDLC_QA_CONTAINER") == "1":  # --container: the checks run in a locked-down container (network off), not on this machine
-        import portfolio
+        from sdlc import portfolio
         out = portfolio.container_checks(repo, cmds)
         for r in out:
             r["attempts"] = [r["rc"]]

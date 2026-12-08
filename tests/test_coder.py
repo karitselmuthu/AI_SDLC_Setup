@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-import core
+from sdlc import core
 from coder import agent
 
 REAL = agent.PROMPTS  # the real docs/coder folder, before any test redirects it

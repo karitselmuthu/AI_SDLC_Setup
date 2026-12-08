@@ -1,11 +1,11 @@
 import subprocess
 import sys
 
-import gates
+from sdlc import gates
 
 
 def test_the_gate_table_matches_the_code():
-    assert subprocess.run([sys.executable, str(gates.ROOT / "gates.py"), "--check"]).returncode == 0, "run `python gates.py` and commit docs/GATES.md"
+    assert subprocess.run([sys.executable, "-m", "sdlc.gates", "--check"], cwd=str(gates.ROOT)).returncode == 0, "run `python3 -m sdlc.gates` and commit docs/GATES.md"
 
 
 def test_every_step_of_every_agent_names_who_approves_it():
