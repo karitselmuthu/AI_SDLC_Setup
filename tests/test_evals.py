@@ -119,3 +119,17 @@ def test_compare_separates_variants_and_shows_planted_problems_found(tmp_path):
     f.write_text("\n".join([row("", 1), row("subagents", 2)]) + "\n")
     out = E.compare(f)
     assert "subagents" in out and "1/2" in out and "2/2" in out
+
+
+def test_the_hard_review_cases_plant_many_problems_and_every_expectation_is_a_valid_pattern():
+    import re
+    root = pathlib.Path(__file__).resolve().parents[1]
+    cases = {c["id"]: c for c in json.loads((root / "evals" / "cases.json").read_text())}
+    for cid, n in (("review-security-hard", 8), ("review-interfaces-hard", 10)):
+        c = cases[cid]
+        assert len(c["expect"]) == n and c["output"] and c["repo"]["changes"] and c["repo"]["files"].keys() == c["repo"]["changes"].keys()
+        [re.compile(p) for p in c["expect"]]
+        assert not any(re.search(p, "## Status\nDraft\n") for p in c["expect"])  # an empty draft finds nothing
+        for rel in c["repo"]["changes"]:
+            compile(c["repo"]["changes"][rel], rel, "exec")  # both versions are valid Python
+            compile(c["repo"]["files"][rel], rel, "exec")

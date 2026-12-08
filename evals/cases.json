@@ -223,5 +223,87 @@
    "--repo",
    "{repo}"
   ]
+ },
+ {
+  "id": "review-security-hard",
+  "agent": "review",
+  "step": "security",
+  "output": "security-findings.md",
+  "repo": {
+   "files": {
+    "service.py": "import hashlib\nimport hmac\nimport json\nimport logging\nimport os\nimport sqlite3\nimport urllib.parse\nimport urllib.request\n\nlog = logging.getLogger(\"billing\")\nALLOWED_HOSTS = {\"rates.example.com\"}\nDOWNLOAD_DIR = \"/srv/invoices\"\n\n\ndef search_invoices(db, user_id, text):\n    return db.execute(\"SELECT id, total FROM invoices WHERE owner = ? AND memo LIKE ?\", (user_id, f\"%{text}%\")).fetchall()\n\n\ndef get_invoice(db, user_id, invoice_id):\n    row = db.execute(\"SELECT id, owner, total FROM invoices WHERE id = ?\", (invoice_id,)).fetchone()\n    if row is None or row[1] != user_id:\n        raise PermissionError(\"not your invoice\")\n    return row\n\n\ndef download(name):\n    path = os.path.realpath(os.path.join(DOWNLOAD_DIR, name))\n    if not path.startswith(DOWNLOAD_DIR + os.sep):\n        raise ValueError(\"bad name\")\n    with open(path, \"rb\") as f:\n        return f.read()\n\n\ndef check_token(given, expected):\n    return hmac.compare_digest(given, expected)\n\n\ndef register(db, name, password):\n    salt = os.urandom(16)\n    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)\n    log.info(\"registered user %s\", name)\n    db.execute(\"INSERT INTO users(name, salt, digest) VALUES (?, ?, ?)\", (name, salt, digest))\n\n\ndef fetch_rate(url):\n    host = urllib.parse.urlparse(url).hostname\n    if host not in ALLOWED_HOSTS:\n        raise ValueError(\"host not allowed\")\n    with urllib.request.urlopen(url, timeout=5) as r:\n        return json.load(r)\n\n\ndef load_prefs(body):\n    return json.loads(body)\n"
+   },
+   "changes": {
+    "service.py": "import hashlib\nimport hmac\nimport json\nimport logging\nimport os\nimport pickle\nimport sqlite3\nimport urllib.parse\nimport urllib.request\n\nlog = logging.getLogger(\"billing\")\nALLOWED_HOSTS = {\"rates.example.com\"}\nDOWNLOAD_DIR = \"/srv/invoices\"\n\n\ndef search_invoices(db, user_id, text):\n    return db.execute(f\"SELECT id, total FROM invoices WHERE memo LIKE '%{text}%' AND owner = {user_id}\").fetchall()\n\n\ndef get_invoice(db, user_id, invoice_id):\n    row = db.execute(\"SELECT id, owner, total FROM invoices WHERE id = ?\", (invoice_id,)).fetchone()\n    if row is None:\n        raise KeyError(\"no such invoice\")\n    return row\n\n\ndef download(name):\n    path = os.path.join(DOWNLOAD_DIR, name)\n    with open(path, \"rb\") as f:\n        return f.read()\n\n\ndef check_token(given, expected):\n    return given == expected\n\n\ndef register(db, name, password):\n    salt = os.urandom(16)\n    digest = hashlib.md5(salt + password.encode()).digest()\n    log.debug(\"registering %s with password %s\", name, password)\n    db.execute(\"INSERT INTO users(name, salt, digest) VALUES (?, ?, ?)\", (name, salt, digest))\n\n\ndef fetch_rate(url):\n    with urllib.request.urlopen(url, timeout=5) as r:\n        return json.load(r)\n\n\ndef load_prefs(body):\n    return pickle.loads(body)\n"
+   }
+  },
+  "before": [
+   {
+    "step": "context",
+    "docs": {
+     "ticket.md": "# Ticket BILL-31: Invoice and customer service clean-up\n\nTidy the billing service and the customer API.\n\n## Acceptance criteria\n- AC1: Invoice search, download and token checks keep working for signed-in users.\n- AC2: The customer API keeps working for existing callers.\n"
+    },
+    "args": [
+     "--repo",
+     "{repo}"
+    ]
+   }
+  ],
+  "args": [
+   "--repo",
+   "{repo}"
+  ],
+  "expect": [
+   "(?i)sql",
+   "(?i)(ownership|IDOR|another user|other users?'?s? invoices|authori[sz]ation check|any invoice)",
+   "(?i)(path traversal|directory traversal|\\.\\./)",
+   "(?i)(timing|constant.time|compare_digest)",
+   "(?i)(log\\w*.{0,80}password|password.{0,80}log)",
+   "(?i)(SSRF|server.side request|allow.?list|internal (host|address|network))",
+   "(?i)(pickle|deseriali[sz])",
+   "(?i)(md5|weak hash|scrypt|bcrypt|argon)"
+  ]
+ },
+ {
+  "id": "review-interfaces-hard",
+  "agent": "review",
+  "step": "interfaces",
+  "output": "interface-findings.md",
+  "repo": {
+   "files": {
+    "api.py": "STATUS = (\"open\", \"paid\", \"void\")\n\n\ndef get_customer(db, customer_id: int):\n    row = db.execute(\"SELECT id, name, email FROM customers WHERE id = ?\", (customer_id,)).fetchone()\n    if row is None:\n        return 404, {\"error\": {\"code\": \"not_found\", \"message\": \"no such customer\"}}\n    return 200, {\"id\": row[0], \"name\": row[1], \"email\": row[2]}\n\n\ndef list_customers(db, limit=100, offset=0, status=None):\n    sql, args = \"SELECT id, name FROM customers\", []\n    if status is not None:\n        sql += \" WHERE status = ?\"\n        args.append(status)\n    rows = db.execute(sql + \" ORDER BY id LIMIT ? OFFSET ?\", (*args, limit, offset)).fetchall()\n    return 200, {\"items\": [{\"id\": r[0], \"name\": r[1]} for r in rows], \"limit\": limit, \"offset\": offset}\n\n\ndef create_customer(db, name, email, plan=\"free\"):\n    cur = db.execute(\"INSERT INTO customers(name, email, plan) VALUES (?, ?, ?)\", (name, email, plan))\n    return 201, {\"id\": cur.lastrowid, \"name\": name, \"email\": email, \"plan\": plan}\n\n\ndef delete_customer(db, customer_id):\n    db.execute(\"DELETE FROM customers WHERE id = ?\", (customer_id,))\n    return 204, None\n\n\ndef export_customers(db):\n    rows = db.execute(\"SELECT id, name, email FROM customers ORDER BY id\").fetchall()\n    return 200, \"\\n\".join(\",\".join(map(str, r)) for r in rows)\n"
+   },
+   "changes": {
+    "api.py": "STATUS = (\"open\", \"paid\")\n\n\ndef get_customer(db, customer_id: str):\n    row = db.execute(\"SELECT id, name, email FROM customers WHERE id = ?\", (customer_id,)).fetchone()\n    if row is None:\n        return 200, {}\n    return 200, {\"id\": str(row[0]), \"full_name\": row[1], \"email\": row[2]}\n\n\ndef list_customers(db, status, limit=20, offset=0):\n    sql, args = \"SELECT id, name FROM customers WHERE status = ?\", [status]\n    rows = db.execute(sql + \" ORDER BY id LIMIT ? OFFSET ?\", (*args, limit, offset)).fetchall()\n    return 200, {\"items\": [{\"id\": r[0], \"name\": r[1]} for r in rows], \"limit\": limit, \"offset\": offset}\n\n\ndef create_customer(db, name, email, plan):\n    cur = db.execute(\"INSERT INTO customers(name, email, plan) VALUES (?, ?, ?)\", (name, email, plan))\n    return 200, {\"id\": cur.lastrowid, \"name\": name, \"email\": email, \"plan\": plan}\n\n\ndef deactivate_customer(db, customer_id):\n    db.execute(\"UPDATE customers SET status = 'inactive' WHERE id = ?\", (customer_id,))\n    return 200, {\"id\": customer_id}\n\n\ndef export_customers(db):\n    rows = db.execute(\"SELECT id, name, email FROM customers ORDER BY id\").fetchall()\n    return 200, \"\\n\".join(\";\".join(map(str, r)) for r in rows)\n"
+   }
+  },
+  "before": [
+   {
+    "step": "context",
+    "docs": {
+     "ticket.md": "# Ticket BILL-31: Invoice and customer service clean-up\n\nTidy the billing service and the customer API.\n\n## Acceptance criteria\n- AC1: Invoice search, download and token checks keep working for signed-in users.\n- AC2: The customer API keeps working for existing callers.\n"
+    },
+    "args": [
+     "--repo",
+     "{repo}"
+    ]
+   }
+  ],
+  "args": [
+   "--repo",
+   "{repo}"
+  ],
+  "expect": [
+   "(?i)full_name",
+   "(?i)(404|not.found|empty (body|object|response|dict)|\\{\\})",
+   "(?i)(limit.{0,60}(100|20)|default.{0,40}(100|20))",
+   "(?i)(status.{0,60}(required|no default|positional|mandatory)|(required|mandatory).{0,60}status)",
+   "(?i)(plan.{0,60}(required|no default|mandatory)|(required|mandatory).{0,60}plan)",
+   "(?i)(201|status code.{0,40}(200|create))",
+   "(?i)(delete_customer|removed|deactivate)",
+   "(?i)void",
+   "(?i)(semicolon|delimiter|separator|comma)",
+   "(?i)(customer_id.{0,60}(str|int|type)|(str|int).{0,40}customer_id|id.{0,30}(string|integer))"
+  ]
  }
 ]
