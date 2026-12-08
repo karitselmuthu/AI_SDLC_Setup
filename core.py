@@ -136,6 +136,7 @@ class traced:
     def __enter__(self):
         RUN.clear()
         SPENT.update(usd=0.0, calls=0)
+        SUB.update(depth=0, n=0, usd=0.0)
         RUN.update(id=uuid.uuid4().hex[:12], agent=self.agent, step=self.step, t0=time.time(), unmet=[])
         flags = flagged(self.files)
         trace("start", prompt_version=prompt_version(self.agent), model=os.environ.get(f"SDLC_MODEL_{self.agent.upper()}") or os.environ.get("SDLC_MODEL") or "default",
@@ -219,7 +220,9 @@ CODER_RUN_BUDGET = 15.0  # the Coder's implement step has cost far more than any
 
 
 def run_budget(agent):
-    """USD this agent's step run may spend: SDLC_RUN_BUDGET_USD_<AGENT>, else SDLC_RUN_BUDGET_USD, else 15 for the Coder agents and 6 for the others. 0 means no limit."""
+    """USD this agent's step run may spend: SDLC_RUN_BUDGET_USD_<AGENT>, else SDLC_RUN_BUDGET_USD, else 15 for the Coder agents and 6 for the others. 0 means no limit.
+    A subagent ("sub:<parent>:<name>") spends from its parent's budget."""
+    agent = agent.split(":")[1] if agent.startswith("sub:") else agent
     for name in (agent, agent.split("-")[0]):  # "coder-edit" follows "coder" unless it has a variable of its own
         if (v := os.environ.get(f"SDLC_RUN_BUDGET_USD_{name.upper()}")) not in (None, ""):
             return float(v)
@@ -230,6 +233,8 @@ def run_budget(agent):
 
 RUN_MAX_CALLS = 80  # model calls one step run may make (SDLC_RUN_MAX_CALLS overrides, 0 means no limit); a loop that keeps asking is stopped even when each call is cheap
 ROOT = pathlib.Path(__file__).resolve().parent
+SUB = {"depth": 0, "n": 0, "usd": 0.0}  # subagents this step run has started and what they cost; reset when a traced run opens
+MAX_SUBAGENTS, SUBAGENT_BUDGET, SUBAGENT_CALL_USD, SUBAGENT_MODEL = 4, 1.0, "0.5", "haiku"
 SPENT = {"usd": 0.0, "calls": 0}  # what this process (one step run) has spent so far; reset when a traced run opens
 
 
@@ -256,14 +261,14 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
         RETRY_MODEL.pop(agent, None)
         return f"Error: this step has spent ${SPENT['usd']:.2f}, its limit of ${limit:g} (SDLC_RUN_BUDGET_USD). No further model calls are made. A person decides whether to raise the limit and run the step again."
     sessions.setdefault(agent, str(uuid.uuid4()))
-    model = RETRY_MODEL.pop(agent, "") or os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL") or ""  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
+    model = RETRY_MODEL.pop(agent, "") or (os.environ.get("SDLC_MODEL_SUBAGENT") or SUBAGENT_MODEL if agent.startswith("sub:") else "") or os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL") or ""  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
     t0 = time.time()
     for attempt in range(1 + CALL_RETRIES):
         if attempt and new:
             sessions[agent] = str(uuid.uuid4())  # the stopped call may still hold the first session id, so the repeat starts a new session
         sid = sessions[agent]
         cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", *LEAN, "--permission-mode", cfg.get("mode", "default"),
-               "--tools", cfg["tools"], "--disallowedTools", *DENY, "--max-budget-usd", BUDGET,
+               "--tools", cfg["tools"], "--disallowedTools", *DENY, "--max-budget-usd", cfg.get("budget", BUDGET),
                *(["--allowedTools", *[a.format(test=TEST_CMD) for a in cfg["allow"]]] if "allow" in cfg else []),
                *[x for d in EXTRA_DIRS for x in ("--add-dir", d)],
                *(["--session-id", sid, "--append-system-prompt", cfg["role"]] if new else ["--resume", sid]), *(["--model", model] if model else [])]
@@ -302,6 +307,50 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
             trace("tool_denied", tool=str(x.get("tool_name", ""))[:60], target=short_target(x.get("tool_input")))
             audit.log("tool_denied", agent, " ".join(sys.argv[1:2]) or "-", str(x.get("tool_name", ""))[:60], short_target(x.get("tool_input")))
     return d.get("result") or ""
+
+
+# ---- subagents: bounded helpers a step may start for a separable analysis ---------------------------------------------------------------------------------
+# The parent step stays accountable: it reconciles what the subagents return and writes the official document. A subagent reads only (Read, Grep, Glob), starts no further
+# subagent (depth 1), uses a cheaper model by default, and its calls count toward the parent's run budget and call cap. Per step run: at most SDLC_MAX_SUBAGENTS
+# subagents (4) and SDLC_SUBAGENT_BUDGET_USD (1.00) for all of them together. The budget is checked before each subagent starts, so the last one can overshoot by at most its
+# per-call cap (SDLC_SUBAGENT_CALL_USD, 0.50).
+def refuse(why, name, parent):
+    trace("subagent_refused", name=name, reason=why)
+    audit.log("subagent_refused", parent, " ".join(sys.argv[1:2]) or "-", name, why)
+    return f"Error: subagent '{name}' was not started: {why}. The step carries on without it."
+
+
+def delegate(name, prompt, role, tools=RO):
+    """Run one subagent and return its reply text (an "Error: ..." line when it was refused or failed, like every other model call)."""
+    parent = RUN.get("agent", "")
+    if not parent:
+        return f"Error: subagent '{name}' was not started: subagents run only inside a step run."
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name or ""):
+        return refuse("the name must be lower case letters, digits and hyphens", str(name)[:40], parent)
+    if SUB["depth"] >= 1:
+        return refuse("a subagent cannot start another subagent", name, parent)
+    if not set(tools.split(",")) <= set(RO.split(",")):
+        return refuse(f"subagents may only use {RO}, not {tools}", name, parent)
+    if SUB["n"] >= int(os.environ.get("SDLC_MAX_SUBAGENTS") or MAX_SUBAGENTS):
+        return refuse(f"this step has already started {SUB['n']} subagents, the limit (SDLC_MAX_SUBAGENTS)", name, parent)
+    if SUB["usd"] >= float(os.environ.get("SDLC_SUBAGENT_BUDGET_USD") or SUBAGENT_BUDGET):
+        return refuse(f"the subagents of this step have spent ${SUB['usd']:.2f}, the limit (SDLC_SUBAGENT_BUDGET_USD)", name, parent)
+    key = f"sub:{parent}:{name}-{SUB['n'] + 1}"
+    AGENTS[key] = dict(role=role, tools=tools, budget=os.environ.get("SDLC_SUBAGENT_CALL_USD") or SUBAGENT_CALL_USD)
+    before, calls = SPENT["usd"], SPENT["calls"]
+    SUB["n"] += 1
+    SUB["depth"] = 1
+    trace("subagent_start", name=name, key=key, tools=tools, prompt_sha=hashlib.sha256(prompt.encode()).hexdigest()[:12])
+    t0 = time.time()
+    try:
+        out = ask(key, prompt)
+    finally:
+        SUB["depth"] = 0
+        sessions.pop(key, None)
+        AGENTS.pop(key, None)
+        SUB["usd"] += SPENT["usd"] - before
+    trace("subagent_end", name=name, usd=round(SPENT["usd"] - before, 4), calls=SPENT["calls"] - calls, secs=round(time.time() - t0, 1), ok=not out.startswith("Error:"))
+    return out
 
 
 # ---- corrections that survive a reset, repair in a fresh conversation, and a stop for a failure that keeps coming back -----------------------------------

@@ -552,6 +552,10 @@ def run_records(pid, limit=30):
         elif e == "tool_call":
             s["tools"] = s.get("tools", 0) + 1
             s["tool_errors"] = s.get("tool_errors", 0) + bool(r.get("error"))
+        elif e == "subagent_end":
+            s["subagents"] = s.get("subagents", 0) + 1
+        elif e == "subagent_refused":
+            s["stops"].append("subagent refused")
         elif e == "tool_denied":
             s["denied"] = s.get("denied", 0) + 1
         elif e == "model_call":
