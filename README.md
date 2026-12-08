@@ -29,33 +29,30 @@ Facts (test results, counts, verdicts, status) are computed by plain code from r
 
 ## How the pieces fit
 
+```mermaid
+flowchart TB
+    IN["Issues (csv, json, markdown)<br/>and SRE follow-ups"] --> T["Work Intake agent<br/>4 steps"]
+    T --> G1{{"Product owner<br/>approves the scope"}}
+    DOC["Project description,<br/>RFP, notes"] --> A
+    G1 -->|"approved scope"| A["Architect agent<br/>12 steps"]
+    A --> G2{{"Named reviewers sign<br/>each step, each role separately"}}
+    G2 -->|"solution baseline<br/>(versioned, read-only)"| C["Coding agent<br/>9 steps"]
+    C --> G3{{"Human reviewer decides the merge<br/>(the agent never merges or pushes)"}}
+    G3 -->|"change on its own branch<br/>and hand-off package"| R["Review agent<br/>10 steps"]
+    G3 -->|"change and hand-off package"| Q["QA agent<br/>10 steps"]
+    R --> G4{{"Tech lead decides<br/>the findings"}}
+    Q --> G5{{"QA lead and a developer approve,<br/>a release owner reads the recommendation"}}
+    G4 -->|"disposition record"| M["Release agent<br/>9 steps"]
+    G5 -->|"quality recommendation"| M
+    M --> G6{{"Release Manager<br/>approves production"}}
+    G6 -->|"deployment log, rollout health"| S["SRE agent<br/>9 steps"]
+    S --> G7{{"On-call engineer owns the incident<br/>(the agent is read-only by default)"}}
+    G7 -.->|"follow-up actions<br/>tagged sre:incident"| IN
+    Q -.->|"open defects"| C
+    R -.->|"undecided Critical<br/>and High findings"| C
 ```
-  issues (csv, json, markdown) and SRE follow-ups
-            |
-   Work Intake agent (4 steps) ->  readiness, proposed order, approved scope (the product owner approves)
-            |
- project description, RFP, notes
-            |
-   Architect agent (12 steps)  ->  approved solution baseline (versioned, read-only)
-            |                       a person writes or approves the ticket
-            v
-   Coding agent (9 steps)      ->  change on a new branch + tests + pull-request text
-            |                       reviewer decides on the merge (the agent never merges or pushes)
-            v
-   Review agent (10 steps)     ->  findings with file and line evidence, scorecard, dispositions
-            |                       unresolved High findings go to a person
-            v
-   QA agent (10 steps)         ->  test evidence, defects, quality recommendation
-                                    a person makes the release decision
-            |
-            v
-   Release agent (9 steps)     ->  readiness, plan, provenance, promotion, health, rollback, history
-                                    the Release Manager approves production; the agent never does
-            |
-            v
-   SRE agent (9 steps)         ->  health, risks, triage, gated action, recovery, incident review
-                                    the on-call engineer owns the incident; the agent is read-only by default
-```
+
+Every box with two curly sides is a person. Dotted arrows send work back. Underneath all of it, shared services record what happened: the approvals ledger, the staleness checks and the hash-chained audit log (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the detailed views).
 
 | Agent | Who approves (each role signs separately) |
 |---|---|
@@ -109,15 +106,19 @@ Outputs go to `$SDLC_WORKSPACE/<agent>/briefs/`; without that variable they go t
 
 ### How a step works
 
-```
-prompt template (docs/architect/<step>.md)
-  + earlier outputs (agents/architect/briefs/)
-  + your source documents
-        -> claude CLI, read-only tools
-        -> draft
-        -> coverage check (is every ID from the earlier step covered?)  -> one automatic repair pass
-        -> human approves, or gives feedback and the agent redoes it
-        -> approval logged (agents/architect/briefs/approvals.log)
+```mermaid
+flowchart LR
+    P["Prompt template<br/>and shared rules"] --> RUN
+    E["Approved outputs<br/>of the earlier steps"] --> RUN
+    D["Your source documents<br/>(data only, scanned for<br/>instruction-like lines)"] --> RUN
+    RUN["claude CLI<br/>read-only tools, role, spend cap"] --> DR["Draft"]
+    DR --> CK{"Coverage check<br/>(plain code, not a prompt)"}
+    CK -->|"something is missing"| RP["One automatic repair pass"] --> HUM
+    CK -->|"complete"| HUM{{"A person reviews"}}
+    HUM -->|"feedback"| RUN
+    HUM -->|"approves<br/>(each role separately)"| LED[("Approvals ledger<br/>step, file hash, role")]
+    LED --> NEXT["The next step may run"]
+    LED -.->|"an earlier step is approved again<br/>or the file is edited"| ST["Later steps are flagged stale"]
 ```
 
 The coverage checks are plain code, not prompts. For example, the design must trace every requirement (`R-001`...), the fit assessment must assess every component and interface, and the delivery approach must handle every exception.
