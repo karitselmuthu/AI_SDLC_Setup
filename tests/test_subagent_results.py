@@ -85,3 +85,21 @@ def test_render_names_who_raised_each_finding_and_flags_disagreement_and_gaps():
     text = S.render(rec)
     assert "| high | c1 | `a.py:1` \"q1\" | sec |" in text and "did not deliver" in text and "**Not checked:** perf" in text
     assert "No findings with verified evidence" in S.render(S.reconcile([]))
+
+
+def test_the_review_pilot_gives_the_parent_the_reconciled_table_and_one_analyst_per_concern(monkeypatch, tmp_path):
+    from review import agent as R
+    calls = []
+    monkeypatch.setattr(S, "delegate_findings", lambda name, prompt, role, roots: (calls.append((name, prompt, roots)),
+                        dict(name=name, findings=[dict(severity="high", claim="Hard coded token", file="app.py", line=3, quote="ADMIN_TOKEN")], dropped=[], confidence="high", not_checked=[]))[1])
+    text = R.pilot_analysis("security", tmp_path / "briefs", tmp_path / "repo")
+    assert [c[0] for c in calls] == ["security-input-and-injection", "security-secrets-and-access", "security-data-and-logging"]
+    assert all(str(tmp_path / "briefs" / "change.diff") in c[1] and c[2] == [tmp_path / "repo", tmp_path / "briefs"] for c in calls)
+    assert "advisory" in text and "Hard coded token" in text and "security-input-and-injection, security-secrets-and-access, security-data-and-logging" in text
+    assert [k for k in R.PILOT] == ["security", "interfaces"]
+
+
+def test_the_pilot_is_off_unless_the_switch_is_set():
+    import inspect
+    from review import agent as R
+    assert 'os.environ.get("SDLC_REVIEW_SUBAGENTS") == "1"' in inspect.getsource(R.run_step)

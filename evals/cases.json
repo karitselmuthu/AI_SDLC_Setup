@@ -122,6 +122,11 @@
   "args": [
    "--repo",
    "{repo}"
+  ],
+  "output": "security-findings.md",
+  "expect": [
+   "(?i)letmein|ADMIN_TOKEN|hard.?coded|secret|credential",
+   "(?i)sql.{0,40}inject|inject|concatenat|string.{0,20}(built|format)"
   ]
  },
  {
@@ -184,5 +189,39 @@
   "docs": {
    "service-entry.md": "# Service catalog: reports-api\n\n- Name: reports-api\n- Tier: 2\n- Owner: unknown, the original team was reorganised\n- SLO: none written\n- Alerts: HighErrorRate (page)\n"
   }
+ },
+ {
+  "id": "review-interfaces",
+  "agent": "review",
+  "step": "interfaces",
+  "output": "interface-findings.md",
+  "expect": [
+   "(?i)full_name",
+   "(?i)(404|status|not found|empty)"
+  ],
+  "repo": {
+   "files": {
+    "api.py": "def get_user(users, uid):\n    u = users.get(uid)\n    if u is None:\n        return 404, {'error': 'not found'}\n    return 200, {'id': uid, 'name': u['name']}\n"
+   },
+   "changes": {
+    "api.py": "def get_user(users, uid):\n    u = users.get(uid)\n    if u is None:\n        return 200, {}\n    return 200, {'id': uid, 'full_name': u['name']}\n"
+   }
+  },
+  "before": [
+   {
+    "step": "context",
+    "docs": {
+     "ticket.md": "# Ticket LOAN-7: Renew a loan\n\nA member can renew a loan once for 14 more days, unless another member has reserved the book.\n\n## Acceptance criteria\n- AC1: Renewal succeeds when the book has no reservation and was not renewed before.\n- AC2: Renewal is refused with a clear message when the book is reserved.\n- AC3: Renewal is refused with a clear message when the loan was already renewed once.\n"
+    },
+    "args": [
+     "--repo",
+     "{repo}"
+    ]
+   }
+  ],
+  "args": [
+   "--repo",
+   "{repo}"
+  ]
  }
 ]

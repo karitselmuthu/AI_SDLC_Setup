@@ -95,3 +95,27 @@ def test_every_agent_has_at_least_two_cases_and_each_case_names_its_documents():
         by[c["agent"]] = by.get(c["agent"], 0) + 1
         assert c.get("docs") or c.get("inputs") or c.get("before") or c.get("files"), c["id"]
     assert set(by) == {"triage", "architect", "coder", "qa", "review", "release", "sre"} and min(by.values()) >= 2
+
+
+def test_a_case_can_expect_planted_problems_and_the_row_carries_the_variant_and_subagent_counts(monkeypatch):
+    seen = []
+    fake_agent(monkeypatch, GOOD + [dict(event="subagent_end"), dict(event="tool_call")], seen)
+    orig = E.run_case
+
+    def writes_output(cmd, **kw):
+        ws = pathlib.Path(kw["env"]["SDLC_WORKSPACE"])
+        (ws / "review" / "briefs").mkdir(parents=True, exist_ok=True)
+        (ws / "review" / "briefs" / "out.md").write_text("The ADMIN_TOKEN is hard coded.")
+        (ws / "runs.jsonl").write_text("".join(json.dumps(dict(run="r", **e)) + "\n" for e in GOOD + [dict(event="subagent_end"), dict(event="tool_call")]))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    monkeypatch.setattr(E.subprocess, "run", writes_output)
+    r = orig(dict(id="c5", agent="review", step="security", output="out.md", expect=["ADMIN_TOKEN", "(?i)sql inject"]), variant="subagents", extra_env={"SDLC_REVIEW_SUBAGENTS": "1"})
+    assert (r["variant"], r["found"], r["expected"], r["subagents"], r["tool_calls"]) == ("subagents", 1, 2, 1, 1)
+
+
+def test_compare_separates_variants_and_shows_planted_problems_found(tmp_path):
+    f = tmp_path / "r.jsonl"
+    row = lambda v, found: json.dumps(dict(agent="review", prompt_version="p", model="haiku", variant=v, repair_needed=False, final_met=True, calls=1, usd=0.01, found=found, expected=2))
+    f.write_text("\n".join([row("", 1), row("subagents", 2)]) + "\n")
+    out = E.compare(f)
+    assert "subagents" in out and "1/2" in out and "2/2" in out
