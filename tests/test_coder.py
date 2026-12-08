@@ -447,3 +447,21 @@ def test_plan_needs_the_tech_lead_and_the_ticket_owner_separately(tmp_path, monk
     assert asked == [agent.TECH, agent.OWNER, agent.TECH, agent.OWNER] and "split C2" in prompts[1][1]
     assert baseline.signed_roles(tmp_path / "briefs", "change-plan.md",
                                  baseline.sha256(tmp_path / "briefs/change-plan.md")) == [agent.TECH, agent.OWNER]
+
+
+def test_a_git_reference_and_the_projects_own_documents_are_not_invented_paths(tmp_path, monkeypatch):
+    """Found by the scenario runs: three Coder drafts were blocked for `refs/heads/main` and for source documents in the project folder, which are real."""
+    repo, ws = tmp_path / "repo", tmp_path / "ws"
+    (repo / "src").mkdir(parents=True)
+    (ws / "inputs").mkdir(parents=True)
+    (ws / "inputs" / "finance-notes.md").write_text("x")
+    monkeypatch.setenv("SDLC_WORKSPACE", str(ws))
+    text = "Branch `refs/heads/main`, remote `origin/main`, the notes `inputs/finance-notes.md`, new: `src/app.py`."
+    assert agent.nonexistent(text, str(repo)) == ""
+    assert "`inputs/missing.md`" in agent.nonexistent("See `inputs/missing.md`.", str(repo))
+
+
+def test_the_correction_shows_the_exact_new_marker_for_the_first_missing_path(tmp_path, monkeypatch):
+    monkeypatch.delenv("SDLC_WORKSPACE", raising=False)
+    fix = agent.nonexistent("Plan: `unit_converter/cli.py` and `tests/test_cli.py`.", str(tmp_path))
+    assert "new: `unit_converter/cli.py`" in fix and "`tests/test_cli.py`" in fix

@@ -29,7 +29,7 @@ def team():
 
 def test_a_user_is_an_admin_or_an_approver_for_one_known_agent():
     assert U.add("root", PW, admin=True)["kind"] == "admin"
-    assert U.add("arch", PW, agent="architect") == dict(name="arch", kind="agent", agent="architect", disabled=False, created=U.find("arch")["created"])
+    assert U.add("arch", PW, agent="architect") == dict(name="arch", kind="agent", agent="architect", disabled=False, created=U.find("arch")["created"], must_change=False)
     for kwargs, why in ((dict(admin=True, agent="qa"), "not both"), (dict(), "not neither"), (dict(agent="cook"), "agent must be one of")):
         with pytest.raises(ValueError, match=why):
             U.add("someone", PW, **kwargs)
@@ -88,6 +88,32 @@ def test_a_new_password_ends_the_old_sessions(team):
     assert U.session(tok) is None and U.session(U.login("arch", "another long password"))
 
 
+def test_only_a_hash_of_the_session_token_is_kept_and_it_survives_a_restart(team):
+    tok = U.login("arch", PW)
+    assert tok not in U.sessions_path().read_text() and oct(U.sessions_path().stat().st_mode & 0o777) == "0o600"
+    U.SESSIONS.clear()  # a restart: the memory is gone, the file is not
+    U._LOADED[0] = None
+    assert U.session(tok)["name"] == "arch"
+
+
+def test_sign_out_everywhere_ends_every_session_of_that_user_only(team):
+    a1, a2, other = U.login("arch", PW), U.login("arch", PW), U.login("qa1", PW)
+    U.logout_all("arch")
+    assert U.session(a1) is None and U.session(a2) is None and U.session(other)["name"] == "qa1"
+
+
+def test_an_admin_set_password_is_temporary_and_a_users_own_choice_is_not(team):
+    assert U.add("temp1", PW, agent="qa", temporary=True)["must_change"] is True and U.find("arch")["must_change"] is False
+    assert U.set_password("arch", "a fresh long password", temporary=True)["must_change"] is True
+    assert U.change_password("arch", "a fresh long password", "my own long password")["must_change"] is False
+    with pytest.raises(ValueError, match="current password is wrong"):
+        U.change_password("arch", "not it at all!!", "another long password")
+    with pytest.raises(ValueError, match="differs"):
+        U.change_password("arch", "my own long password", "my own long password")
+    with pytest.raises(ValueError, match="at least"):
+        U.change_password("arch", "my own long password", "short")
+
+
 def test_a_session_expires(team, monkeypatch):
     tok = U.login("arch", PW)
     monkeypatch.setattr(U.time, "time", lambda: 10 ** 12)
@@ -118,8 +144,9 @@ def test_login_sets_an_http_only_cookie_and_logout_ends_it(web, team):
     st, me = web("POST", "/api/login", dict(username="root", password=PW))
     assert st == 200 and me["user"]["label"] == "Administrator" and "password" not in json.dumps(me) and "hash" not in json.dumps(me)
     assert web("POST", "/api/login", dict(username="root", password="bad password!!"))[0] == 401
-    tok = next(iter(U.SESSIONS))
-    assert web("POST", "/api/logout", {}, headers={"Cookie": f"sdlc_session={tok}"})[0] == 200 and tok not in U.SESSIONS
+    tok = U.login("root", PW)
+    assert U.session(tok)
+    assert web("POST", "/api/logout", {}, headers={"Cookie": f"sdlc_session={tok}"})[0] == 200 and U.session(tok) is None
 
 
 def test_the_login_response_carries_the_cookie_flags(team):
@@ -202,3 +229,80 @@ def test_the_command_line_creates_users_and_lists_them(tmp_path):
         assert r.returncode == 0, r.stderr
     out = subprocess.run([sys.executable, str(app.ROOT / "web" / "users.py"), "list"], capture_output=True, text=True, env=env).stdout
     assert "boss" in out and "Administrator" in out and "architect approver" in out and "a long enough password" not in f.read_text()
+
+
+# ---- Phase A: first administrator from the page, temporary passwords, operator token ------------------------------------------------------------------
+
+def test_the_first_administrator_is_created_from_the_setup_endpoint_once_only(web):
+    assert web("GET", "/api/me")[1]["auth"] is False
+    st, me = web("POST", "/api/setup", dict(name="first", password=PW))
+    assert st == 200 and me["user"]["label"] == "Administrator" and U.find("first")["kind"] == "admin" and U.find("first")["must_change"] is False
+    st, body = web("POST", "/api/setup", dict(name="second", password=PW))
+    assert st == 403 and "already exist" in body["error"] and U.find("second") is None
+    assert web("POST", "/api/setup", dict(name="x", password="short"))[0] in (400, 403)
+
+
+def test_setup_refuses_a_weak_password_and_leaves_the_page_open_for_a_retry(web):
+    st, body = web("POST", "/api/setup", dict(name="first", password="short"))
+    assert st == 400 and "at least" in body["error"] and not U.exists()
+
+
+def test_a_user_with_a_temporary_password_can_only_change_it_until_they_do(web, team):
+    root = cookie("root")
+    assert web("POST", "/api/users", dict(name="newbie", password="temp password 123", kind="agent", agent="qa"), headers=root)[1]["must_change"] is True
+    h = cookie("newbie", "temp password 123")
+    st, body = web("GET", "/api/projects", headers=h)
+    assert st == 403 and body["must_change"] is True
+    assert web("GET", "/api/me", headers=h)[1]["user"]["must_change"] is True
+    assert web("POST", "/api/password", dict(old="wrong password!!", new="newbie own password"), headers=h)[0] == 400
+    assert web("POST", "/api/password", dict(old="temp password 123", new="newbie own password"), headers=h)[0] == 200
+    assert U.find("newbie")["must_change"] is False
+    assert web("GET", "/api/projects", headers=h)[0] == 401  # the old sessions ended; the page signs in again with the new password
+    assert web("GET", "/api/projects", headers=cookie("newbie", "newbie own password"))[0] == 200
+
+
+def test_an_admin_reset_makes_the_new_password_temporary_too(web, team):
+    root = cookie("root")
+    web("POST", "/api/users/arch/password", dict(password="reset by the admin 1"), headers=root)
+    assert U.find("arch")["must_change"] is True
+    assert web("GET", "/api/projects", headers=cookie("arch", "reset by the admin 1"))[0] == 403
+
+
+def test_sign_out_everywhere_from_the_page(web, team):
+    h1, h2 = cookie("arch"), cookie("arch")
+    assert web("POST", "/api/logout-all", {}, headers=h1)[0] == 200
+    assert web("GET", "/api/projects", headers=h1)[0] == 401 and web("GET", "/api/projects", headers=h2)[0] == 401
+
+
+def test_the_operator_token_file_is_removed_once_users_exist_and_an_admin_issues_a_new_token(web, team, monkeypatch):
+    f = app.operator_token_file()
+    f.write_text(app.OPERATOR_TOKEN)
+    app.retire_operator_token_file()
+    assert not f.exists()
+    monkeypatch.setenv("SDLC_OPERATOR_TOKEN_FILE", "1")
+    f.write_text("kept")
+    app.retire_operator_token_file()
+    assert f.read_text() == "kept"  # the keep-the-file mode for local test drivers
+
+
+def test_only_a_signed_in_administrator_can_issue_the_operator_token_and_the_old_one_stops_working(web, team):
+    old = app.OPERATOR_TOKEN
+    assert web("POST", "/api/operator-token", {}, headers=cookie("arch"))[0] == 403
+    assert web("POST", "/api/operator-token", {}, token=False, headers={"X-Token": old})[0] == 403  # the operator token cannot issue itself
+    st, body = web("POST", "/api/operator-token", {}, headers=cookie("root"))
+    assert st == 200 and body["token"] != old and body["token"] == app.OPERATOR_TOKEN
+    assert web("POST", "/api/projects", dict(name="Old token", description="The old operator token no longer works."), token=False, headers={"X-Token": old})[0] == 403
+    assert web("POST", "/api/projects", dict(name="New token", description="The new operator token works as an administrator."), token=False, headers={"X-Token": body["token"]})[0] == 200
+
+
+def test_creating_the_first_user_from_the_page_does_not_leave_the_token_file_behind(web):
+    f = app.operator_token_file()
+    f.write_text(app.OPERATOR_TOKEN)
+    web("POST", "/api/setup", dict(name="first", password=PW))
+    assert not f.exists()
+
+
+def test_the_page_has_the_setup_change_password_and_token_screens():
+    html = (app.ROOT / "web" / "index.html").read_text()
+    for needle in ("/api/setup", "/api/password", "/api/logout-all", "/api/operator-token", 'id="pwForm"', "must_change"):
+        assert needle in html, needle

@@ -57,7 +57,8 @@ TOKEN = secrets.token_urlsafe(24)
 # Scripts and agents that drive the page use this token instead, so the record can tell a click on the page from a driver.
 # It is a label, not a login: the file is readable by anyone who can read this folder.
 OPERATOR_TOKEN = secrets.token_urlsafe(24)
-OPERATOR_TOKEN_FILE = ROOT / "web" / ".operator-token"
+def operator_token_file():
+    return pathlib.Path(os.environ.get("SDLC_OPERATOR_TOKEN_PATH") or ROOT / "web" / ".operator-token")
 LOCK = threading.RLock()
 
 LABELS = {
@@ -470,6 +471,22 @@ def briefs_of(pid, agent, step=None):
         return d / "service" / "briefs"
     inc = load(pid).get("incident")
     return d / "incidents" / inc / "briefs" if inc and (d / "incidents" / inc / "incident.json").exists() else None
+
+
+def retire_operator_token_file():
+    """Once users exist the operator token is no longer left on disk (unless SDLC_OPERATOR_TOKEN_FILE=1 keeps it for local test drivers); an administrator issues one when needed."""
+    if os.environ.get("SDLC_OPERATOR_TOKEN_FILE") != "1":
+        operator_token_file().unlink(missing_ok=True)
+
+
+def issue_operator_token():
+    """A new operator token, replacing the old one at once. It is returned to the administrator and written to disk only in the keep-the-file mode."""
+    global OPERATOR_TOKEN
+    OPERATOR_TOKEN = secrets.token_urlsafe(24)
+    if os.environ.get("SDLC_OPERATOR_TOKEN_FILE") == "1":
+        operator_token_file().write_text(OPERATOR_TOKEN)
+        operator_token_file().chmod(0o600)
+    return OPERATOR_TOKEN
 
 
 def me(user):
@@ -1405,6 +1422,15 @@ class Handler(BaseHTTPRequestHandler):
         audit.log("login", u["name"], "signed in", "page", users.label(u))
         self._send(200, me(u), headers={"Set-Cookie": f"sdlc_session={token}; Path=/; Max-Age={users.SESSION_SECONDS}; HttpOnly; SameSite=Strict"})
 
+    def _setup(self, data):
+        """The one-time setup: while no user exists, the first administrator is created from the page (this computer only) and signed in. After that this refuses."""
+        if users.exists():
+            raise PermissionError("Users already exist. An administrator creates further users.")
+        made = users.add(data.get("name", ""), data.get("password", ""), admin=True)
+        audit.log("user", made["name"], "create", made["name"], "first administrator, created from the setup screen")
+        retire_operator_token_file()
+        return self._login({"username": made["name"], "password": data.get("password", "")})
+
     def _need_admin(self):
         """Everything except answering approval prompts is for administrators once users exist. The operator token (a script on this computer) counts as an administrator."""
         if users.exists() and self.source != "operator" and not (self.user and self.user["kind"] == "admin"):
@@ -1435,9 +1461,12 @@ class Handler(BaseHTTPRequestHandler):
         if users.exists():
             self.user = users.session(self._session_token())
             path = urlparse(self.path).path
-            open_paths = ("/", "/api/me", "/api/login", "/api/logout")
+            open_paths = ("/", "/api/me", "/api/login", "/api/logout", "/api/setup")
             if path.startswith("/api/") and path not in open_paths and not self.user and self.source != "operator":
                 self._send(401, {"error": "Sign in first."})
+                return False
+            if self.user and self.user.get("must_change") and path.startswith("/api/") and path not in ("/api/me", "/api/password", "/api/logout", "/api/logout-all"):
+                self._send(403, {"error": "Change your password first: an administrator set it for you.", "must_change": True})
                 return False
         return True
 
@@ -1496,16 +1525,37 @@ class Handler(BaseHTTPRequestHandler):
             if u == "/api/logout":
                 users.logout(self._session_token())
                 return self._send(200, {"ok": True}, headers={"Set-Cookie": "sdlc_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})
+            if u == "/api/setup":
+                return self._setup(data)
+            if u == "/api/password":
+                if not self.user:
+                    raise PermissionError("Sign in first.")
+                users.change_password(self.user["name"], data.get("old", ""), data.get("new", ""))
+                audit.log("user", self.user["name"], "changed own password", self.user["name"], "")
+                return self._login({"username": self.user["name"], "password": data.get("new", "")})
+            if u == "/api/logout-all":
+                if not self.user:
+                    raise PermissionError("Sign in first.")
+                users.logout_all(self.user["name"])
+                audit.log("user", self.user["name"], "signed out everywhere", self.user["name"], "")
+                return self._send(200, {"ok": True}, headers={"Set-Cookie": "sdlc_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})
+            if u == "/api/operator-token":
+                if not (self.user and self.user["kind"] == "admin"):
+                    raise PermissionError("Only a signed-in administrator can issue the operator token.")
+                token = issue_operator_token()
+                audit.log("user", self.user["name"], "issued the operator token", "operator", "the previous token no longer works")
+                return self._send(200, {"token": token, "note": "Shown once. Scripts send it as the X-Token header. It stops working at the next server start, or when a new one is issued."})
             if u == "/api/users":
                 self._need_admin()
-                made = users.add(data.get("name", ""), data.get("password", ""), data.get("kind") == "admin", data.get("agent") or None)
+                made = users.add(data.get("name", ""), data.get("password", ""), data.get("kind") == "admin", data.get("agent") or None, temporary=True)
                 audit.log("user", self.who(), "create", made["name"], f"{made['kind']} {made['agent'] or ''}".strip())
+                retire_operator_token_file()
                 return self._send(200, made)
             m = re.fullmatch(r"/api/users/([^/]+)/(disable|enable|password)", u)
             if m:
                 self._need_admin()
                 name, what = m.groups()
-                out = users.set_password(name, data.get("password", "")) if what == "password" else users.set_disabled(name, what == "disable")
+                out = users.set_password(name, data.get("password", ""), temporary=True) if what == "password" else users.set_disabled(name, what == "disable")
                 audit.log("user", self.who(), what, name, "")
                 return self._send(200, out)
             if u == "/api/projects":
@@ -1595,8 +1645,11 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     port = int(args[args.index("--port") + 1]) if "--port" in args else 8765
     srv = make_server(port)
-    OPERATOR_TOKEN_FILE.write_text(OPERATOR_TOKEN)
-    OPERATOR_TOKEN_FILE.chmod(0o600)
+    if not users.exists() or os.environ.get("SDLC_OPERATOR_TOKEN_FILE") == "1":
+        operator_token_file().write_text(OPERATOR_TOKEN)
+        operator_token_file().chmod(0o600)
+    else:
+        retire_operator_token_file()  # users exist: an administrator issues the operator token from the page when a script needs it
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     print(f"AI SDLC web page: {url}\nProjects are stored in {PROJECTS}\nPress Ctrl+C to stop. Runs that are waiting for you stay at their prompt until you answer.")
     if "--no-open" not in args:

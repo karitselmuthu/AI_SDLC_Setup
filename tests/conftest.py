@@ -36,9 +36,11 @@ def _approval_rules_off_unless_a_test_turns_them_on(monkeypatch):
 def _users_file_in_tmp(tmp_path, monkeypatch):
     """The page tests must not see the real web/users.json: no users means the page's older open mode, which is what the older tests expect."""
     monkeypatch.setenv("SDLC_USERS_FILE", str(tmp_path / "users-test.json"))
+    monkeypatch.setenv("SDLC_OPERATOR_TOKEN_PATH", str(tmp_path / "operator-token-test"))  # code that retires the operator token file must never touch the real one
     try:
         import users
         users.SESSIONS.clear()
+        users._LOADED[0] = None
         users.FAILS.clear()
     except ImportError:
         pass

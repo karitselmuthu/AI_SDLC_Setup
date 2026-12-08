@@ -16,3 +16,4 @@ portfolio/
 runs.jsonl
 evals/results.jsonl
 web/users.json
+web/users-sessions.json

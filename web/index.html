@@ -221,7 +221,18 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
     <label>User name<input id="luser" autocomplete="username" required></label><label>Password<input id="lpass" type="password" autocomplete="current-password" required></label>
     <div class="err" id="lerr"></div><button class="primary" type="submit">Sign in</button></form>
 </div>
+<div id="pwView" hidden style="position:fixed;inset:0;background:var(--bg,#f6f7f9);display:flex;align-items:center;justify-content:center;z-index:60">
+  <form id="pwForm" autocomplete="off" style="background:var(--card,#fff);border:1px solid var(--line,#d9dde3);border-radius:14px;padding:26px;min-width:min(400px,92vw);display:flex;flex-direction:column;gap:10px"><b style="font-size:18px" id="pwTitle">Change your password</b>
+    <div class="muted" id="pwNote">An administrator set this password for you. Choose your own before you continue (10 or more characters).</div>
+    <label>Current password<input id="pwOld" type="password" autocomplete="current-password" required></label><label>New password<input id="pwNew" type="password" autocomplete="new-password" required></label><label>New password again<input id="pwNew2" type="password" autocomplete="new-password" required></label>
+    <div class="err" id="pwErr"></div><div style="display:flex;gap:8px"><button class="primary" type="submit">Change password</button><button class="ghost" type="button" id="pwCancel" hidden>Cancel</button></div></form>
+</div>
+<dialog id="setupDlg"><form method="dialog" id="setupForm" style="padding:18px;min-width:min(420px,92vw);display:flex;flex-direction:column;gap:10px"><b>Create the first administrator</b>
+  <div class="muted">No users exist yet, so the page is open to anyone on this computer. Creating the administrator turns on sign-in for everyone. The operator token file is then removed.</div>
+  <label>User name<input id="suName" required autocomplete="username"></label><label>Password (10+ characters)<input id="suPass" type="password" required autocomplete="new-password"></label><label>Password again<input id="suPass2" type="password" required autocomplete="new-password"></label>
+  <div class="err" id="suErr"></div><div style="display:flex;gap:8px"><button class="primary" type="submit">Create administrator</button><button class="ghost" type="button" id="suCancel">Cancel</button></div></form></dialog>
 <dialog id="usersDlg"><div class="dlg-head"><b>Users</b><button id="usersClose">Close</button></div><div style="padding:14px;max-width:min(720px,94vw)">
+  <div style="margin-bottom:10px"><button class="ghost sm" id="opTokBtn" title="For scripts on this computer. Replaces the current token at once.">Issue operator token</button> <span class="muted">Shown once. It works as an administrator marked "operator".</span><div id="opTok" style="margin-top:6px"></div></div>
   <div class="muted" style="margin-bottom:8px">An administrator may do everything. An approver belongs to one agent and may only approve or send back that agent's prompts.</div>
   <div id="usersBody"></div>
   <form id="userForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:12px"><label>Name<input id="unName" required></label><label>Password (10+ characters)<input id="unPass" type="password" autocomplete="new-password" required></label>
@@ -326,13 +337,23 @@ const $=id=>document.getElementById(id);
 function h(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==="class")e.className=v;else if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else if(v!==false&&v!=null)e.setAttribute(k,v===true?"":v)}for(const c of kids.flat(Infinity))e.append(c?.nodeType?c:document.createTextNode(c??""));return e}
 let me=null;
 function showLogin(note){$("loginView").hidden=false;if(note)$("loginNote").textContent=note}
-async function api(method,path,body){const r=await fetch(path,{method,headers:{"Content-Type":"application/json","X-Token":TOKEN},body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({error:"Bad reply"}));if(r.status===401&&path!=="/api/login"){showLogin("Sign in to continue.");throw new Error("Sign in first.")}if(!r.ok)throw new Error(j.error||r.statusText);return j}
+async function api(method,path,body){const r=await fetch(path,{method,headers:{"Content-Type":"application/json","X-Token":TOKEN},body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({error:"Bad reply"}));if(r.status===401&&path!=="/api/login"&&path!=="/api/setup"){showLogin("Sign in to continue.");throw new Error("Sign in first.")}if(r.status===403&&j.must_change){showPw(true);throw new Error(j.error)}if(!r.ok)throw new Error(j.error||r.statusText);return j}
 async function boot(){try{me=await api("GET","/api/me")}catch(e){return}
  const who=$("whoBox");who.replaceChildren();
- if(!me.auth){who.append(h("span",{class:"muted",title:me.setup,style:"color:var(--warn)"},"Open mode: no users yet. "+me.setup));return}
+ if(!me.auth){who.append(h("span",{class:"muted",title:me.setup,style:"color:var(--warn)"},"Open mode: no users yet."),h("button",{class:"ghost sm",onclick:()=>{$("suErr").textContent="";$("setupDlg").showModal()}},"Set up the first administrator"));return}
  if(!me.user){showLogin();return}
  document.body.classList.toggle("agentuser",me.user.kind!=="admin");if(me.user.kind!=="admin"&&location.hash==="#new")showHome();
- who.append(h("span",{},"Signed in as ",h("b",{},me.user.name)," · ",me.user.label),...(me.user.kind==="admin"?[h("button",{class:"ghost sm",id:"usersBtn",onclick:openUsers},"Users")]:[]),h("button",{class:"ghost sm",onclick:async()=>{try{await api("POST","/api/logout",{})}catch(_){}location.reload()}},"Sign out"))}
+ if(me.user.must_change){showPw(true);return}
+ who.append(h("span",{},"Signed in as ",h("b",{},me.user.name)," · ",me.user.label),...(me.user.kind==="admin"?[h("button",{class:"ghost sm",id:"usersBtn",onclick:openUsers},"Users")]:[]),h("button",{class:"ghost sm",onclick:()=>showPw(false)},"Change password"),
+  h("button",{class:"ghost sm",title:"Ends every session of yours, on every browser",onclick:async()=>{try{await api("POST","/api/logout-all",{})}catch(_){}location.reload()}},"Sign out everywhere"),h("button",{class:"ghost sm",onclick:async()=>{try{await api("POST","/api/logout",{})}catch(_){}location.reload()}},"Sign out"))}
+function showPw(forced){$("pwView").hidden=false;$("pwErr").textContent="";$("pwCancel").hidden=forced;$("pwTitle").textContent=forced?"Change your password":"Change password";$("pwNote").textContent=forced?"An administrator set this password for you. Choose your own before you continue (10 or more characters).":"Choose a new password (10 or more characters). You will be signed in again."}
+$("pwCancel").onclick=()=>{$("pwView").hidden=true};
+$("pwForm").onsubmit=async ev=>{ev.preventDefault();$("pwErr").textContent="";if($("pwNew").value!==$("pwNew2").value){$("pwErr").textContent="The two new passwords differ.";return}
+ try{await api("POST","/api/password",{old:$("pwOld").value,new:$("pwNew").value});location.reload()}catch(e){$("pwErr").textContent=e.message}};
+$("suCancel").onclick=()=>$("setupDlg").close();
+$("setupForm").onsubmit=async ev=>{ev.preventDefault();$("suErr").textContent="";if($("suPass").value!==$("suPass2").value){$("suErr").textContent="The two passwords differ.";return}
+ try{await api("POST","/api/setup",{name:$("suName").value.trim(),password:$("suPass").value});location.reload()}catch(e){$("suErr").textContent=e.message}};
+$("opTokBtn").onclick=async()=>{if(!confirm("Issue a new operator token? The current one stops working at once."))return;try{const r=await api("POST","/api/operator-token",{});$("opTok").replaceChildren(h("code",{style:"user-select:all;word-break:break-all"},r.token),h("div",{class:"muted"},r.note))}catch(e){$("unErr").textContent=e.message}};
 $("loginForm").onsubmit=async ev=>{ev.preventDefault();$("lerr").textContent="";try{await api("POST","/api/login",{username:$("luser").value.trim(),password:$("lpass").value});location.reload()}catch(e){$("lerr").textContent=e.message}};
 async function openUsers(){$("unErr").textContent="";try{const us=await api("GET","/api/users");
  $("usersBody").replaceChildren(h("table",{class:"usage"},h("tr",{},...["Name","Kind","Status",""].map(x=>h("th",{},x))),...us.map(u=>h("tr",{},h("td",{},u.name),h("td",{},u.kind==="admin"?"Administrator":u.agent+" approver"),h("td",{},u.disabled?"disabled":"enabled"),

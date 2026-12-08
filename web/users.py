@@ -25,7 +25,8 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,39}")
 MIN_PASSWORD = 10
 SESSION_SECONDS = 12 * 3600
 LOCK_AFTER, LOCK_SECONDS = 5, 60  # failed sign-ins in a row, then the name is locked for a minute
-SESSIONS = {}  # token -> (name, expiry)
+SESSIONS = {}  # sha256(token) -> (name, expiry); kept in sessions.json beside the users file so a restart does not sign everyone out
+_LOADED = [None]  # the sessions file the dictionary was last read from
 FAILS = {}  # lower-cased name -> (count, locked until)
 _DUMMY = secrets.token_bytes(16)
 
@@ -49,6 +50,39 @@ def save(users):
     tmp.replace(p)
 
 
+def sessions_path():
+    return path().with_name(path().stem + "-sessions.json")
+
+
+def _sessions():
+    """The session table, read from its file the first time the users file in use changes (tests use their own file)."""
+    p = sessions_path()
+    if _LOADED[0] != p:
+        _LOADED[0] = p
+        SESSIONS.clear()
+        try:
+            SESSIONS.update({k: (v[0], float(v[1])) for k, v in json.loads(p.read_text()).items()})
+        except (OSError, ValueError, TypeError, IndexError):
+            pass
+    return SESSIONS
+
+
+def _save_sessions():
+    p = sessions_path()
+    now = time.time()
+    live = {k: v for k, v in _sessions().items() if v[1] > now}
+    SESSIONS.clear()
+    SESSIONS.update(live)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(live))
+    tmp.chmod(0o600)
+    tmp.replace(p)
+
+
+def _key(token):
+    return hashlib.sha256((token or "").encode()).hexdigest()  # only a hash of the token is kept on disk
+
+
 def exists():
     """True once at least one user has been created: from then on the page needs a sign-in."""
     return bool(load())
@@ -63,7 +97,7 @@ def find(name):
 
 
 def public(u):
-    return dict(name=u["name"], kind=u["kind"], agent=u.get("agent"), disabled=bool(u.get("disabled")), created=u.get("created", ""))
+    return dict(name=u["name"], kind=u["kind"], agent=u.get("agent"), disabled=bool(u.get("disabled")), created=u.get("created", ""), must_change=bool(u.get("must_change")))
 
 
 def label(u):
@@ -75,7 +109,8 @@ def check_password(password):
         raise ValueError(f"The password must be at least {MIN_PASSWORD} characters.")
 
 
-def add(name, password, admin=False, agent=None):
+def add(name, password, admin=False, agent=None, temporary=False):
+    """`temporary` is for a password an administrator chose for someone else: the person must change it when they first sign in."""
     if not NAME.fullmatch(name or ""):
         raise ValueError("A user name is 2 to 40 letters, digits, dots, dashes or underscores, starting with a letter or digit.")
     if admin == bool(agent):
@@ -88,7 +123,7 @@ def add(name, password, admin=False, agent=None):
         raise ValueError("That user name is already taken.")
     salt = secrets.token_bytes(16)
     users.append(dict(name=name, kind="admin" if admin else "agent", agent=None if admin else agent, salt=salt.hex(), hash=_hash(password, salt), disabled=False,
-                      created=time.strftime("%Y-%m-%dT%H:%M:%S")))
+                      created=time.strftime("%Y-%m-%dT%H:%M:%S"), must_change=bool(temporary)))
     save(users)
     return public(users[-1])
 
@@ -106,23 +141,41 @@ def set_disabled(name, disabled):
         raise ValueError("The last enabled administrator cannot be disabled.")
     u["disabled"] = bool(disabled)
     save(users)
-    for tok in [t for t, (n, _) in SESSIONS.items() if n == u["name"]] if disabled else []:
-        SESSIONS.pop(tok, None)  # a disabled user is signed out at once
+    if disabled:
+        logout_all(u["name"])  # a disabled user is signed out at once
     return public(u)
 
 
-def set_password(name, password):
+def set_password(name, password, temporary=False):
+    """A new password. An administrator setting one for someone else passes temporary=True: the person must change it at their next sign-in."""
     check_password(password)
     users = load()
     u = next((x for x in users if x["name"].lower() == name.lower()), None)
     if not u:
         raise ValueError("No such user.")
     salt = secrets.token_bytes(16)
-    u["salt"], u["hash"] = salt.hex(), _hash(password, salt)
+    u["salt"], u["hash"], u["must_change"] = salt.hex(), _hash(password, salt), bool(temporary)
     save(users)
-    for tok in [t for t, (n, _) in SESSIONS.items() if n == u["name"]]:
-        SESSIONS.pop(tok, None)  # the old password's sessions end
+    logout_all(u["name"])  # the old password's sessions end
     return public(u)
+
+
+def change_password(name, old, new):
+    """A person changing their own password: the old one must be right, the new one must differ, and every session of theirs ends (the caller signs in again)."""
+    u = find(name)
+    if not u or not hmac.compare_digest(_hash(old or "", bytes.fromhex(u["salt"])), u["hash"]):
+        raise ValueError("The current password is wrong.")
+    if old == new:
+        raise ValueError("Choose a new password that differs from the current one.")
+    return set_password(u["name"], new, temporary=False)
+
+
+def logout_all(name):
+    """End every session of this user, on every browser."""
+    sess = _sessions()
+    for k in [k for k, (n, _) in sess.items() if n == name]:
+        sess.pop(k, None)
+    _save_sessions()
 
 
 def login(name, password):
@@ -139,24 +192,27 @@ def login(name, password):
         raise ValueError("Wrong user name or password.")
     FAILS.pop(key, None)
     token = secrets.token_urlsafe(32)
-    SESSIONS[token] = (u["name"], time.time() + SESSION_SECONDS)
+    _sessions()[_key(token)] = (u["name"], time.time() + SESSION_SECONDS)
+    _save_sessions()
     return token
 
 
 def session(token):
     """The signed-in user for a session token, or None (unknown, expired, or the user was disabled or removed)."""
-    s = SESSIONS.get(token or "")
+    s = _sessions().get(_key(token)) if token else None
     if not s:
         return None
     if s[1] < time.time():
-        SESSIONS.pop(token, None)
+        _sessions().pop(_key(token), None)
+        _save_sessions()
         return None
     u = find(s[0])
     return u if u and not u.get("disabled") else None
 
 
 def logout(token):
-    SESSIONS.pop(token or "", None)
+    _sessions().pop(_key(token), None)
+    _save_sessions()
 
 
 def can_approve(u, run_agent):
