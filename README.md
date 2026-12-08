@@ -34,14 +34,8 @@ Facts (test results, counts, verdicts, status) are computed by plain code from r
 
 Every agent ends at a person: the gate on each box names who approves it, and nothing moves on until they do. Underneath all of it, shared services record what happened: the approvals ledger, the staleness checks and the hash-chained audit log (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the detailed views).
 
-| Agent | Who approves (each role signs separately) |
-|---|---|
-| Architect | Account lead, lead solution architect, delivery lead, security, compliance, legal, finance reviewers (depends on the step) |
-| Coding | Tech lead and ticket owner; at the end, the human code reviewer makes the merge decision |
-| Review | Senior reviewer (every step); the tech lead signs the final report and takes the disposition of unresolved Critical and High findings |
-| QA | QA lead, a developer (QA cannot approve its own findings), and a release owner who reads the recommendation |
-| Release | The Release Manager signs every record and authorizes the promotion; a deployment operator also signs the plan |
-| SRE | The service owner signs the service context; the on-call engineer signs everything else, authorizes any action and decides closure; an SRE lead also signs the incident review |
+![Who signs what: seven approval gates from Work Intake to SRE, each in the lane of the role that makes the final call, with the other signers listed on the box.](docs/images/who-signs.png)
+*Each gate sits in the lane of the role that makes the final call; every other role that signs is on the box, and each role signs separately. QA cannot approve its own findings, so a developer signs too. The full list of gates, evidence files and approvers is in [docs/GATES.md](docs/GATES.md), generated from the code.*
 
 Each step reads only the approved output of the steps before it. A step cannot run until the earlier ones are approved, and a document edited after
 approval is flagged. You do not have to run every step: see the [skip plan](#skip-plan-not-every-project-needs-every-step).
@@ -88,10 +82,16 @@ Outputs go to `$SDLC_WORKSPACE/<agent>/briefs/`; without that variable they go t
 
 A step reads three things: its prompt template with the shared rules, the approved outputs of the earlier steps, and your source documents (treated as data only, and scanned for instruction-like lines). It runs the `claude` CLI with read-only tools, a role and a spend cap, and produces a draft. Plain-code coverage checks then look for anything missing, and one automatic repair pass fixes what it can. A person reviews the draft and either sends feedback (the step runs again) or approves it, each role separately. The approval is written to the approvals ledger (step, file hash, role), and only then may the next step run. If an earlier step is approved again or its file is edited, the later steps are flagged stale.
 
+![Life of one step: not started, draft, waiting for roles, approved, edited, stale and skipped, and what moves a step between them.](docs/images/step-states.png)
+*The states a step moves through, using the codes the page shows. A "no" from any role sends the draft back and restarts the round.*
+
 The coverage checks are plain code, not prompts. For example, the design must trace every requirement (`R-001`...), the fit assessment must assess every component and interface, and the delivery approach must handle every exception.
 
 
 ### Guardrails
+
+![Where each guardrail acts: the prompt, the limits around the model call, checks on the output, the human approval gate and the records, with which are enforced by code and which are only asked of the model.](docs/images/guardrails.png)
+*Five layers in run order. The first is only asked of the model; the rest are enforced by code or by a person.*
 
 - **Read-only architect.** The architect agent can read, search and open PDFs and images. It cannot edit files or run commands.
 - **Never invent.** Every template tells the agent to write "Not stated" instead of guessing. Values it proposes itself are marked "Proposed".
@@ -111,9 +111,6 @@ Every step lists its reviewers by role and each role approves **separately**, ne
 `handoff` refuses to run until every artifact is produced, approved by all its required roles, **unedited since approval**, and not **stale** (an earlier step approved again after it).
 When it passes, it writes `agents/architect/baseline/vN/`: a read-only copy of every approved artifact, the handoff document, and a `manifest.json` (status `approved`) with hashes, every approver and the source documents. The solution is never marked final before that.
 Versions are never overwritten. A new run publishes `v2`, and the handoff document explains what changed.
-
-The log is a local file. It shows what was approved, but it is not tamper-proof.
-
 
 ### Skip plan (not every project needs every step)
 
@@ -175,7 +172,7 @@ Not covered: the Coder's implementation edits and QA's test-writing loop (those 
 
 ### Run record
 
-A senior review compared the SDLC flow with a universal agent diagram (input, reasoning, plan, act, memory, guardrails, observability) and found a missing shared layer. Checked against the code, several parts already exist in `sdlc/core.py` (tool allowlist and deny rules on every call, the approvals ledger, a cost cap per call, the audit log, the input scan, and the corrections log above). What was missing was a **per-run trace**.
+Beside what `sdlc/core.py` already provides (tool allowlist and deny rules on every call, the approvals ledger, a cost cap per call, the audit log, the input scan and the corrections log above), every step run leaves a **per-run trace**.
 
 `core.traced(agent, step, files)` wraps a step. While it is open, `runs.jsonl` (beside `usage.jsonl`, not pushed) gets one line per event, all sharing a run id: `start` (every input with its sha256, size and trust label, and the instruction-like lines found), `model_call` (model, session new/continued/fresh, tokens in and out, USD, seconds, turns), `model_call_failed`, `check_failed`, `repair`, `repair_refused`, `human_feedback`, `approval_requested`, `approval_asked` (with the answer) and `end` (completed, stopped with the reason, or error). Outside a traced run nothing is recorded, and recording never breaks a run. `core.runs(agent, step)` reads it back.
 
@@ -251,18 +248,6 @@ Seventeen cases cover all seven agents: two each, plus a third Review case (inte
 
 The scored cost was under $0.01 per run, about $0.30 in all. The weakest are SRE (no first draft passed, a third ended with its checks met), Work Intake and the Coder (half). These are the agents to look at first when a prompt or check is next changed. Six runs is a small sample, so treat the percentages as rough.
 
-### Where the seven architecture-review points stand
-
-| # | Point | Status |
-|---|---|---|
-| 1 | Input and context preparation | Every agent's run record lists each input with its hash, size, trust label and the instruction-like lines found. Work Intake normalizes tickets; the other agents read documents as given. There is no shared normalizer, and none is planned. |
-| 2 | Agent state and artifact references | Artifacts are files with hashes in the approvals ledger and baseline; each step run has a record (run id, inputs, output hash, outcome). Conversations are kept only in the running process, on purpose. |
-| 3 | Model invocation and bounded loops | One call path with a timeout, a retry, a cost cap per call and per step run, a call-count limit per step run, one repair per draft and a stop for a failure that keeps coming back. |
-| 4 | Policy-checked tool execution | Tool allowlists and deny rules go on every call and the policy applied is in the record; release commands are code-built and re-checked at promotion. One tool registry (`sdlc/tool_registry.py`, with a drift test) lists what every agent may do, and each tool call a model makes is logged. The policy is enforced by the CLI's flags; the log shows what the CLI reports. |
-| 5 | Human approval enforcement | Hash-chained ledger, approvals checked before a step runs, operator approvals marked, promotion never automatic, each request and answer (with the approver's name) in the run record. Unmet checks block approval, and one person cannot approve two roles of a step. With users created the name is proven by the sign-in (roles, project membership, viewers and delegation are enforced by the server); in open mode it is only declared. |
-| 6 | Structured outputs, status transitions, audit | Per-step checks, a step status ledger, the audit log, and a completion record (met or not, unmet, output hash) before each approval. Documents are markdown with checked content, not a typed schema. |
-| 7 | Observability and evaluation | Cost and tokens per call, a run record for every agent shown on the page, prompt versions, an evaluation harness with seventeen cases (two for each agent plus three more for Review; mostly one run per case, which is a baseline, not a rate), and a Metrics and alerts view. |
-
 ### Audit log
 
 Everything that matters is appended to one log, `audit.jsonl` (in `SDLC_WORKSPACE`, so `projects/<id>/audit.jsonl` for the web page; git-ignored): model calls
@@ -305,7 +290,7 @@ produced it (the approvals ledger itself does not carry them; match by step and 
 
 ## Work Intake agent (4 steps)
 
-The Plan stage of the pipeline picture (`SDLC_AI.png`): it scores how ready each issue is and proposes an order. **The product owner approves scope**; the agent never creates, edits or closes an issue.
+The Plan stage: it scores how ready each issue is and proposes an order. **The product owner approves scope**; the agent never creates, edits or closes an issue.
 
 | # | Step | What happens | Output | Model? |
 |---|---|---|---|---|
@@ -319,7 +304,7 @@ python agents/triage/agent.py import issues.csv [--sre-review agents/sre/inciden
 python agents/triage/agent.py readiness ; python agents/triage/agent.py prioritize ; python agents/triage/agent.py scope
 ```
 
-What the code enforces: every issue appears exactly once with ranks 1..N; an issue that is not Ready can never be `Start now` or `Next`; no issue is ranked above one it depends on; `issues.json` changed after import stops every later step; an SRE follow-up arrives with no acceptance criteria, so it shows as not ready until someone writes them (this is the picture's feedback loop from operate back to plan). Acceptance: `tests/test_triage.py`.
+What the code enforces: every issue appears exactly once with ranks 1..N; an issue that is not Ready can never be `Start now` or `Next`; no issue is ranked above one it depends on; `issues.json` changed after import stops every later step; an SRE follow-up arrives with no acceptance criteria, so it shows as not ready until someone writes them (the loop from operations back to planning in the lifecycle picture above). Acceptance: `tests/test_triage.py`.
 
 ## Architect agent (12 steps)
 
@@ -766,8 +751,7 @@ Generated, git-ignored: projects/ (one folder per web-page project), portfolio/,
 usage.jsonl, runs.jsonl, audit.jsonl, corrections.jsonl, web/users.json, web/users-sessions.json, evals/results.jsonl
 ```
 
-Tests, by area: `test_architect.py`, `test_baseline.py`, `test_acceptance.py` (architect); `test_coder.py`, `test_stack.py`, `test_implement.py`, `test_tests_step.py`, `test_diffscan.py`, `test_handoff.py`, `test_adapters.py`, `test_coder_acceptance.py`, `test_human_handoff.py` (coding agent); `test_review.py`, `test_review_acceptance.py`, `test_waiver.py` (Review, 15 acceptance cases, waivers); `test_qa.py`, `test_qa_acceptance.py`, `test_usecases.py` (QA); `test_release.py`, `test_release_adapters.py`, `test_release_aws.py`, `test_release_docker.py`, `test_scenario_local.py` (Release); `test_sre.py`, `test_sre_evidence.py` (SRE); `test_triage.py` (Work Intake);
-`test_web.py`, `test_everything.py`, `test_rework.py`, `test_overview.py` (the page, Run everything, rework, overview); `test_users.py`, `test_delegation.py`, `test_notify.py`, `test_audit_page.py`, `test_metrics.py` (users and permissions, delegation, email, audit page, metrics); `test_corrections.py`, `test_tools.py`, `test_subagents.py`, `test_subagent_results.py`, `test_evals.py`, `test_tokens.py`, `test_model_env.py` (shared run layer: repair, run record, tool log and registry, subagents, evaluation harness, token log, model choice); `test_audit.py`, `test_chain.py`, `test_gates.py`, `test_skipplan.py`, `test_portfolio.py` (audit log, staleness, gate table, skip plan, portfolio scan).
+Tests are named `test_<area>.py` and grouped by agent, page and shared layer.
 
 ## Testing
 
