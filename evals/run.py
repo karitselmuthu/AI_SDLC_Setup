@@ -2,6 +2,7 @@
 
     python3 evals/run.py run [--case ID] [--repeat N] [--model haiku]   run the cases (default: all, once each); appends to evals/results.jsonl
     python3 evals/run.py compare                                        pass rates and cost per prompt version and model
+    python3 evals/run.py gate [--repeat 3] [--model haiku] [--save-baseline]   run every case several times, compare with evals/baseline.json, exit 1 on a regression
 
 Each case starts the real command-line agent in a fresh temporary workspace, answers every approval prompt with "y" (a test workspace, never a project), and reads the
 run record (runs.jsonl): did the first draft pass the step's checks (no repair), did the step's checks end up met, how many calls, what it cost.
@@ -25,6 +26,10 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 CODE = HERE.parent
 RESULTS = HERE / "results.jsonl"
+BASELINE = HERE / "baseline.json"
+# How far an agent's rate may fall against the baseline before the gate fails (a fall of final_met or found) or warns (the others). With three runs of two cases an agent has six runs, so one
+# run is 0.17: a single bad run passes, two fail. These are judgements about noise, not statistics; read the numbers too.
+TOLERANCE = dict(final_met=0.20, found=0.15, first_draft=0.34, cost=0.5)
 
 
 def make_repo(ws, spec):
@@ -113,11 +118,113 @@ def compare(results=RESULTS):
     return "\n".join(out)
 
 
+def summarize(rows):
+    """Per agent and per case: runs, how often the checks ended met, how often the first draft passed, the share of planted problems found, average cost and calls."""
+    def agg(rs):
+        n, fo = len(rs), [r for r in rs if r.get("expected")]
+        return dict(runs=n, final_met=round(sum(bool(r["final_met"]) for r in rs) / n, 3), first_draft=round(sum(not r["repair_needed"] for r in rs) / n, 3),
+                    found=round(sum(r["found"] or 0 for r in fo) / sum(r["expected"] for r in fo), 3) if fo else None, usd=round(sum(r["usd"] for r in rs) / n, 4),
+                    calls=round(sum(r["calls"] for r in rs) / n, 2), prompts=sorted({r["prompt_version"] for r in rs}), models=sorted({r["model"] for r in rs}))
+    by_agent, by_case = collections.defaultdict(list), collections.defaultdict(list)
+    for r in rows:
+        by_agent[r["agent"]].append(r)
+        by_case[r["case"]].append(r)
+    return dict(agents={k: agg(v) for k, v in sorted(by_agent.items())}, cases={k: agg(v) for k, v in sorted(by_case.items())})
+
+
+def judge(new, base, tol=None):
+    """(failures, warnings, notes) of a new summary against the baseline, per agent. A failure is a clear fall in the checks ending met or in planted problems found; a warning is a fall in
+    first-draft passes or a rise in cost; a note says what differs (a changed prompt explains a changed rate)."""
+    tol = tol or TOLERANCE
+    fails, warns, notes = [], [], []
+    for agent, b in base["agents"].items():
+        n = new["agents"].get(agent)
+        if n is None:
+            warns.append(f"{agent}: in the baseline but not run this time")
+            continue
+        if b["final_met"] - n["final_met"] > tol["final_met"]:
+            fails.append(f"{agent}: checks met at the end fell from {b['final_met']:.0%} to {n['final_met']:.0%} ({n['runs']} runs)")
+        if b["found"] is not None and n["found"] is not None and b["found"] - n["found"] > tol["found"]:
+            fails.append(f"{agent}: planted problems found fell from {b['found']:.0%} to {n['found']:.0%}")
+        if b["first_draft"] - n["first_draft"] > tol["first_draft"]:
+            warns.append(f"{agent}: first drafts passing fell from {b['first_draft']:.0%} to {n['first_draft']:.0%}")
+        if n["usd"] > b["usd"] * (1 + tol["cost"]) and n["usd"] - b["usd"] > 0.002:
+            warns.append(f"{agent}: cost per run rose from ${b['usd']:.4f} to ${n['usd']:.4f}")
+        if n["prompts"] != b["prompts"]:
+            notes.append(f"{agent}: the prompt version changed ({', '.join(b['prompts'])} -> {', '.join(n['prompts'])}), which can explain a change")
+        if n["models"] != b["models"]:
+            notes.append(f"{agent}: the model changed ({', '.join(b['models'])} -> {', '.join(n['models'])})")
+    for agent in new["agents"]:
+        if agent not in base["agents"]:
+            notes.append(f"{agent}: not in the baseline yet")
+    return fails, warns, notes
+
+
+def table(summary):
+    out = [f"{'agent':10s} {'runs':>4s} {'checks met':>11s} {'first draft':>12s} {'planted found':>14s} {'avg calls':>9s} {'avg USD':>8s}"]
+    for agent, a in summary["agents"].items():
+        out.append(f"{agent:10s} {a['runs']:4d} {a['final_met']:>11.0%} {a['first_draft']:>12.0%} {('-' if a['found'] is None else format(a['found'], '.0%')):>14s} {a['calls']:9.1f} {a['usd']:8.4f}")
+    return "\n".join(out)
+
+
+def gate(cases, repeat=3, model=None, max_usd=3.0, variant="", env=None, save=False, force=False, baseline=None, results=None, out=print):
+    """Run every case `repeat` times, summarise, compare with the saved baseline and return an exit code: 0 no regression, 1 a regression, 2 stopped by the cost limit.
+    The cost counted is the scored step's (the earlier steps of a chain are not in it), so the limit is a guard, not an exact bill."""
+    baseline, results = baseline or BASELINE, results or RESULTS
+    batch, rows, spent, stopped = time.strftime("%Y%m%dT%H%M%S"), [], 0.0, False
+    out(f"{len(cases)} cases x {repeat} runs = {len(cases) * repeat} runs (batch {batch}); stops if the counted cost passes ${max_usd:g}")
+    for i in range(repeat):
+        for c in cases:
+            if spent >= max_usd:
+                stopped = True
+                break
+            r = dict(run_case(c, model, variant, env), batch=batch)
+            rows.append(r)
+            spent += r["usd"]
+            with open(results, "a") as f:
+                f.write(json.dumps(r) + "\n")
+            out(f"  [{len(rows)}] {c['id']}: {'met' if r['final_met'] else 'NOT met'}, {'first draft ok' if not r['repair_needed'] else 'repaired'}, ${r['usd']:.4f}")
+        if stopped:
+            break
+    if not rows:
+        out("No runs.")
+        return 2
+    new = summarize(rows)
+    out("\n" + table(new))
+    if stopped:
+        out(f"\nSTOPPED: the counted cost passed ${max_usd:g} after {len(rows)} runs, so this comparison is partial.")
+    fails, warns, notes = [], [], []
+    if baseline.exists():
+        base = json.loads(baseline.read_text())
+        fails, warns, notes = judge(new, base["summary"])
+        out(f"\nCompared with the baseline of {base['date']} ({base['repeat']} runs per case, {', '.join(base['models'])}):")
+        for label, items in (("REGRESSION", fails), ("warning", warns), ("note", notes)):
+            for x in items:
+                out(f"  {label}: {x}")
+        if not (fails or warns or notes):
+            out("  no change beyond the tolerances")
+    else:
+        out("\nThere is no baseline yet. Save this run as one with --save-baseline, after reading the table.")
+    out("Small samples are noisy: read the rates with their run counts, and repeat a flagged agent before acting on it.")
+    if save:
+        if fails and not force:
+            out("Not saving the baseline: there are regressions (use --force to save anyway).")
+        elif stopped and not force:
+            out("Not saving the baseline: the run was stopped early (use --force to save anyway).")
+        else:
+            baseline.write_text(json.dumps(dict(date=time.strftime("%Y-%m-%d"), batch=batch, repeat=repeat, models=sorted({r["model"] for r in rows}), summary=new), indent=1) + "\n")
+            out(f"Saved {baseline.name}.")
+    return 2 if stopped else 1 if fails else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=["run", "compare"])
-    ap.add_argument("--case")
-    ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("cmd", choices=["run", "compare", "gate", "baseline"])
+    ap.add_argument("--case", action="append", default=[], help="a case id (repeatable); default: every case")
+    ap.add_argument("--repeat", type=int, default=None, help="runs per case (default 1 for run, 3 for gate)")
+    ap.add_argument("--max-usd", type=float, default=3.0, help="gate: stop when the counted cost passes this")
+    ap.add_argument("--save-baseline", action="store_true", help="gate: save this run as evals/baseline.json when there is no regression")
+    ap.add_argument("--force", action="store_true", help="gate: save the baseline even after a regression or an early stop")
     ap.add_argument("--variant", default="", help="a label for this configuration, shown by compare (for example: subagents)")
     ap.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="an environment variable for the agent under test (repeatable)")
     ap.add_argument("--model", help="override the model for the agent under test (for example haiku)")
@@ -125,8 +232,14 @@ def main(argv=None):
     if a.cmd == "compare":
         print(compare())
         return
-    cases = [c for c in json.loads((HERE / "cases.json").read_text()) if not a.case or c["id"] == a.case]
-    for _ in range(a.repeat):
+    if a.cmd == "baseline":
+        b = json.loads(BASELINE.read_text()) if BASELINE.exists() else None
+        print(f"Baseline of {b['date']}, {b['repeat']} runs per case, {', '.join(b['models'])}:\n{table(b['summary'])}" if b else "No baseline saved yet. Run: python3 evals/run.py gate --save-baseline")
+        return
+    cases = [c for c in json.loads((HERE / "cases.json").read_text()) if not a.case or c["id"] in a.case]
+    if a.cmd == "gate":
+        sys.exit(gate(cases, a.repeat or 3, a.model, a.max_usd, a.variant, dict(x.split("=", 1) for x in a.env), a.save_baseline, a.force))
+    for _ in range(a.repeat or 1):
         for c in cases:
             r = run_case(c, a.model, a.variant, dict(x.split("=", 1) for x in a.env))
             with open(RESULTS, "a") as f:

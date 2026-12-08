@@ -133,3 +133,91 @@ def test_the_hard_review_cases_plant_many_problems_and_every_expectation_is_a_va
         for rel in c["repo"]["changes"]:
             compile(c["repo"]["changes"][rel], rel, "exec")  # both versions are valid Python
             compile(c["repo"]["files"][rel], rel, "exec")
+
+
+# ---- the gate: several runs per case, compared with a saved baseline ------------------------------------------------------------------------------------
+
+def row(case, agent, met=True, repair=False, usd=0.01, calls=1, found=None, expected=None, pv="p1", model="haiku"):
+    return dict(case=case, agent=agent, final_met=met, repair_needed=repair, usd=usd, calls=calls, found=found, expected=expected, prompt_version=pv, model=model)
+
+
+def test_summarize_gives_rates_per_agent_and_per_case():
+    s = E.summarize([row("a1", "qa"), row("a1", "qa", met=False, repair=True), row("b1", "review", found=2, expected=4), row("b1", "review", found=4, expected=4)])
+    assert s["agents"]["qa"]["runs"] == 2 and s["agents"]["qa"]["final_met"] == 0.5 and s["agents"]["qa"]["first_draft"] == 0.5 and s["agents"]["qa"]["found"] is None
+    assert s["agents"]["review"]["found"] == 0.75 and s["cases"]["b1"]["runs"] == 2 and s["agents"]["qa"]["prompts"] == ["p1"]
+
+
+def test_judge_fails_on_a_clear_fall_in_met_or_found_and_only_warns_on_the_rest():
+    base = E.summarize([row("c", "qa") for _ in range(6)] + [row("d", "review", found=4, expected=4) for _ in range(6)])
+    one_bad = E.summarize([row("c", "qa", met=False)] + [row("c", "qa") for _ in range(5)] + [row("d", "review", found=4, expected=4) for _ in range(6)])
+    assert E.judge(one_bad, base)[0] == []  # one bad run in six is within the tolerance
+    two_bad = E.summarize([row("c", "qa", met=False) for _ in range(2)] + [row("c", "qa") for _ in range(4)] + [row("d", "review", found=2, expected=4) for _ in range(6)])
+    fails, warns, notes = E.judge(two_bad, base)
+    assert any("qa: checks met at the end fell from 100% to 67%" in f for f in fails) and any("review: planted problems found fell from 100% to 50%" in f for f in fails)
+    soft = E.summarize([row("c", "qa", repair=True, usd=0.05) for _ in range(6)] + [row("d", "review", found=4, expected=4) for _ in range(6)])
+    fails, warns, notes = E.judge(soft, base)
+    assert fails == [] and any("first drafts passing fell" in w for w in warns) and any("cost per run rose" in w for w in warns)
+
+
+def test_judge_notes_a_changed_prompt_or_model_and_agents_missing_or_new():
+    base = E.summarize([row("c", "qa"), row("d", "sre")])
+    new = E.summarize([row("c", "qa", pv="p2", model="sonnet"), row("e", "coder")])
+    fails, warns, notes = E.judge(new, base)
+    text = " | ".join(notes + warns)
+    assert "qa: the prompt version changed" in text and "qa: the model changed" in text and "sre: in the baseline but not run" in text and "coder: not in the baseline yet" in text
+
+
+def gate_env(monkeypatch, tmp_path, rows):
+    it = iter(rows)
+    monkeypatch.setattr(E, "run_case", lambda c, model=None, variant="", env=None: dict(next(it)))
+    lines = []
+    return dict(baseline=tmp_path / "baseline.json", results=tmp_path / "results.jsonl", out=lines.append), lines
+
+
+def test_gate_without_a_baseline_reports_and_can_save_one(monkeypatch, tmp_path):
+    kw, lines = gate_env(monkeypatch, tmp_path, [row("c", "qa")] * 6)
+    assert E.gate([dict(id="c"), dict(id="d")], repeat=3, save=True, **kw) == 0
+    text = "\n".join(lines)
+    assert "no baseline yet" in text.lower() and "Saved baseline.json" in text and "6 runs" in text
+    saved = json.loads((tmp_path / "baseline.json").read_text())
+    assert saved["repeat"] == 3 and saved["summary"]["agents"]["qa"]["runs"] == 6 and len((tmp_path / "results.jsonl").read_text().splitlines()) == 6
+    assert json.loads((tmp_path / "results.jsonl").read_text().splitlines()[0])["batch"]
+
+
+def test_gate_exits_1_on_a_regression_and_refuses_to_replace_the_baseline_unless_forced(monkeypatch, tmp_path):
+    kw, lines = gate_env(monkeypatch, tmp_path, [row("c", "qa")] * 6)
+    E.gate([dict(id="c")] * 2, repeat=3, save=True, **kw)
+    before = (tmp_path / "baseline.json").read_text()
+    kw, lines = gate_env(monkeypatch, tmp_path, [row("c", "qa", met=False)] * 3 + [row("c", "qa")] * 3)
+    assert E.gate([dict(id="c")] * 2, repeat=3, save=True, **kw) == 1
+    assert any("REGRESSION: qa" in x for x in lines) and any("Not saving the baseline" in x for x in lines) and (tmp_path / "baseline.json").read_text() == before
+    kw, lines = gate_env(monkeypatch, tmp_path, [row("c", "qa", met=False)] * 3 + [row("c", "qa")] * 3)
+    assert E.gate([dict(id="c")] * 2, repeat=3, save=True, force=True, **kw) == 1 and (tmp_path / "baseline.json").read_text() != before
+
+
+def test_gate_stops_at_the_cost_limit_and_says_the_comparison_is_partial(monkeypatch, tmp_path):
+    kw, lines = gate_env(monkeypatch, tmp_path, [row("c", "qa", usd=0.6)] * 10)
+    assert E.gate([dict(id="c")] * 2, repeat=3, max_usd=1.0, save=True, **kw) == 2
+    text = "\n".join(lines)
+    assert "STOPPED" in text and "partial" in text and "Not saving the baseline" in text and not (tmp_path / "baseline.json").exists()
+    assert len((tmp_path / "results.jsonl").read_text().splitlines()) == 2
+
+
+def test_gate_passes_when_nothing_changed(monkeypatch, tmp_path):
+    kw, lines = gate_env(monkeypatch, tmp_path, [row("c", "qa")] * 6)
+    E.gate([dict(id="c")] * 2, repeat=3, save=True, **kw)
+    kw, lines = gate_env(monkeypatch, tmp_path, [row("c", "qa")] * 6)
+    assert E.gate([dict(id="c")] * 2, repeat=3, **kw) == 0 and any("no change beyond the tolerances" in x for x in lines)
+
+
+def test_the_command_line_shows_the_baseline_and_selects_cases(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(E, "BASELINE", tmp_path / "none.json")
+    E.main(["baseline"])
+    assert "No baseline saved yet" in capsys.readouterr().out
+    seen = []
+    monkeypatch.setattr(E, "gate", lambda cases, *a, **k: (seen.append([c["id"] for c in cases]), 0)[1])
+    try:
+        E.main(["gate", "--case", "qa-scope", "--case", "qa-usecases"])
+    except SystemExit as e:
+        assert e.code == 0
+    assert seen == [["qa-usecases", "qa-scope"]]
