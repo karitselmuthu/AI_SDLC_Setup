@@ -113,6 +113,7 @@ def test_case03_stack_detection_finds_languages_frameworks_versions_and_build_to
 # 4 -----------------------------------------------------------------------------------------------------------------
 def test_case04_an_unsupported_technology_is_reported_and_no_validation_is_claimed(tmp_path, monkeypatch, work):
     put(work, {"lib/util.ex": "defmodule U do end\n"})
+    monkeypatch.setattr(adapters.shutil, "which", lambda tool: None)   # a machine with no test tools installed, whatever this machine has on its PATH
     calls, asked = TT._env(tmp_path, monkeypatch, work)
     agent.tests([], str(work))
     rep = TT._report(tmp_path)

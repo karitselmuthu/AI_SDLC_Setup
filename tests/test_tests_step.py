@@ -7,7 +7,7 @@ import pytest
 
 from sdlc import core
 from agents.architect import baseline
-from agents.coder import agent
+from agents.coder import adapters, agent
 
 REAL = agent.PROMPTS
 PLAN = "## Status\nDraft\n## Acceptance criteria\n| AC1 | a |\n| AC2 | b |\n## Implementation plan\n| S1 | x | AC1, AC2 |\n"
@@ -199,6 +199,7 @@ def test_declining_to_run_the_checks_is_recorded_and_nothing_is_run(tmp_path, mo
 
 
 def test_no_commands_at_all_is_reported_not_invented(tmp_path, monkeypatch, repo):
+    monkeypatch.setattr(adapters.shutil, "which", lambda tool: None)   # a machine with no test tools installed; otherwise the answer depends on whether pytest is on this PATH
     _env(tmp_path, monkeypatch, repo)
     agent.tests([], str(repo))
     assert "no applicable commands were found" in _report(tmp_path)
