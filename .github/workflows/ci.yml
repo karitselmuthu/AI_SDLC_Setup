@@ -1,0 +1,27 @@
+name: ci
+# Runs the whole suite on every push and pull request. The tests use a fake model call, so this costs nothing and needs no secrets.
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]   # 3.9 is the oldest version the README claims; 3.12 is what it is developed on
+    env:
+      # several tests build throwaway git repositories and commit in them; a runner has no git identity
+      GIT_AUTHOR_NAME: ci
+      GIT_AUTHOR_EMAIL: ci@example.com
+      GIT_COMMITTER_NAME: ci
+      GIT_COMMITTER_EMAIL: ci@example.com
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install pytest
+      - run: pytest -q
