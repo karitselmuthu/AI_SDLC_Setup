@@ -130,23 +130,27 @@ PATH = re.compile(r"`([\w./-]+?)(?::\d+(?:-\d+)?)?`")
 EXT = re.compile(r"\.(py|md|toml|json|ya?ml|ini|cfg|txt|js|ts|tsx|jsx|sh|java|go|rs|rb|php|c|h|cpp|cs|sql|html|css)$")
 
 
+GIT_REFS = ("refs/", "origin/", "upstream/", "remotes/", "heads/", "tags/")  # a git reference such as refs/heads/main is not a file path
+
+
 def nonexistent(text, repo):
-    """Step 2 check: evidence must be real. Backticked paths must exist in the repo or be marked 'new:'."""
+    """Step 2 check: evidence must be real. Backticked paths must exist in the repo (or, for the project's own source documents and briefs, in the project workspace) or be marked 'new:'."""
     if not repo:
         return ""
     bad = []
+    ws = pathlib.Path(os.environ["SDLC_WORKSPACE"]) if os.environ.get("SDLC_WORKSPACE") else None
     for m in PATH.finditer(text):
         tok = m.group(1)
-        if ("/" not in tok and not EXT.search(tok)) or tok.startswith(("/", "http", "~")):
+        if ("/" not in tok and not EXT.search(tok)) or tok.startswith(("/", "http", "~") + GIT_REFS):
             continue
-        if "new:" in text[max(0, m.start() - 12):m.start()].lower() or (pathlib.Path(repo) / tok).exists():
+        if "new:" in text[max(0, m.start() - 12):m.start()].lower() or (pathlib.Path(repo) / tok).exists() or (ws and (ws / tok).exists()):
             continue
         if tok not in bad:
             bad.append(tok)
     return ("These paths are not in the repository and are not marked new: " + ", ".join(f"`{p}`" for p in bad) +
-            ". Open the right file and correct the path, mark it new: if it is a file to create, or if you mean it "
-            "does not exist write its name without backticks and say what you searched. Reply with the complete "
-            "updated document, same sections.") if bad else ""
+            ". For each one: if the plan creates it, write new: directly before the backticked path, exactly like this: "
+            f"new: `{bad[0]}`. If it is an existing file, correct the path. If you mean it does not exist, write its name without backticks and say what you searched. "
+            "Reply with the complete updated document, same sections.") if bad else ""
 
 
 def section_rows(text, title):
