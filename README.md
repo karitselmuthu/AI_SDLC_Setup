@@ -372,6 +372,8 @@ Run them in order. Each step reads the earlier outputs from `agents/architect/br
 | 10b | `record` | Notes from the client meeting | `opportunity-record.md` | Account lead |
 | 11 | `handoff` | Nothing extra | `solution-baseline.md`, then `agents/architect/baseline/vN/` | Account lead, lead architect, delivery lead (each signs separately) |
 
+**Infrastructure view.** The `design` step must include an *Infrastructure view*: a Mermaid diagram of the resources the solution needs (compute, database, storage, queue, network, identity, monitoring and so on), grouped by environment, and a table with ids N1..., purpose, environment, operator, size (Proposed if the documents do not say), the components it serves and the requirements served. Code checks that the section and the diagram exist, that every component K1... of the Components table is served by some resource, and that every resource in the table is in the diagram; a miss goes back for the one automatic repair. Products and quantities are never invented: without a document naming them they read "to be selected" or "Proposed". The page shows the diagram as a code block (the page's security policy loads no outside scripts, so a rendered picture needs a diagram library saved with the page; not done). The Release plan is not yet compared with these resources.
+
 `record` reads its own previous version, so decisions accumulate across meetings.
 After a meeting, the record lists which earlier steps are now outdated. Re-run those and approve them again.
 

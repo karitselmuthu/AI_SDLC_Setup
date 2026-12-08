@@ -39,7 +39,7 @@ Work Intake -> Architect -> Coder -> QA and Review -> Release -> (running servic
 | 2 | `discover` | Requirements register with ids (R-001...), conflicts and questions | Model | `requirements.md` | Account lead; Lead solution architect |
 | 3 | `assess` | Current state from the documents; unknowns marked "Not stated" | Model | `current-state.md` | Lead solution architect |
 | 4 | `options` | Two to four options compared, with a recommendation | Model | `solution-options.md` | Lead solution architect; Account lead |
-| 5 | `design` | Target architecture: components, interfaces, boundaries, data flows, hosting, security, resilience, traceability of every requirement; Mermaid diagrams | Model + code checks | `target-architecture.md` | Lead solution architect |
+| 5 | `design` | Target architecture: components, interfaces, boundaries, data flows, hosting, an infrastructure view (resource diagram and table), security, resilience, traceability of every requirement; Mermaid diagrams | Model + code checks | `target-architecture.md` | Lead solution architect |
 | 6 | `fit` | Enterprise fit: each component and interface against standards, security and compliance | Model + code checks | `enterprise-fit.md` | Lead solution architect; Security; Compliance |
 | 7 | `delivery` | Phases, roadmap, dependencies, handling of every exception | Model + code checks | `delivery-approach.md` | Delivery lead; Account lead |
 | 8 | `economics` | Rough-order-of-magnitude estimate | Model | `rom-estimate.md` | Delivery lead; Finance; Account lead |
@@ -49,7 +49,7 @@ Work Intake -> Architect -> Coder -> QA and Review -> Release -> (running servic
 | 12 | `handoff` | Refuses unless every artifact is approved, unedited and not stale; then publishes the baseline | Code | `solution-baseline.md`, `baseline/vN/` | Account lead; Lead solution architect; Delivery lead |
 
 **Open actions**
-- The design shows logical diagrams (context, boundaries, data flows) but no infrastructure or resource diagram of what will run where; the page has no Mermaid rendering, so a diagram appears as text.
+- `design` now includes an Infrastructure view (resource diagram and table, checked by code against the components). The page shows the diagram as a code block, not a picture: a rendered picture needs a diagram library saved with the page.
 - Nothing yet compares the designed infrastructure with what the Release plan later targets.
 - Quality of cheaper models on the design step is not measured beyond the two evaluation cases (baseline: checks met 100%, first draft 83%).
 

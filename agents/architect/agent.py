@@ -117,7 +117,34 @@ unfollowed = must_cover("opportunity-record.md", r"\bF\d+\b", "client commitment
 
 unresolved = must_cover("requirements.md", r"\bX\d+\b", "key design decisions table (one row per conflict)")  # design
 
-CHECKS = {"design": all_of(untraced, unresolved), "fit": unassessed, "delivery": unhandled, "economics": unestimated,
+def section(text, title):
+    """The body of the `## title` section of a markdown document ('' when absent)."""
+    m = re.search(rf"^## {re.escape(title)}[^\n]*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    return m.group(1) if m else ""
+
+
+def infra_gaps(briefs, text):
+    """design: the Infrastructure view must exist, have a Mermaid diagram, list every component (K id) and show every resource (N id) in the diagram."""
+    infra = section(text, "Infrastructure view")
+    if not infra.strip():
+        return ("The Infrastructure view section is missing. Add it: a Mermaid flowchart of the resources N1... grouped by environment, and a table of the resources "
+                "with the components they serve. Reply with the complete updated document, same sections.")
+    diagram = re.search(r"```mermaid(.*?)```", infra, re.S)
+    problems = []
+    if not diagram:
+        problems.append("The Infrastructure view has no Mermaid diagram.")
+    components = sorted(set(re.findall(r"^\|\s*(K\d+)\s*\|", section(text, "Components"), re.M)))
+    if missing := [k for k in components if k not in infra]:
+        problems.append(f"The Infrastructure view does not say which resource serves {', '.join(missing)}.")
+    table_ids = sorted(set(re.findall(r"^\|\s*(N\d+)\s*\|", infra, re.M)))
+    if not table_ids:
+        problems.append("The Infrastructure view has no resource table with ids N1...")
+    elif diagram and (absent := [n for n in table_ids if n not in diagram.group(1)]):
+        problems.append(f"The diagram does not show {', '.join(absent)}.")
+    return (" ".join(problems) + " Reply with the complete updated document, same sections.") if problems else ""
+
+
+CHECKS = {"design": all_of(untraced, unresolved, infra_gaps), "fit": unassessed, "delivery": unhandled, "economics": unestimated,
           "proposal": unanswered, "discuss": undiscussed, "record": unlogged,
           "handoff": all_of(unindexed, unfollowed)}  # step -> fn(briefs_dir, output_text) -> fix-up prompt or ''
 

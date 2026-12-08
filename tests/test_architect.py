@@ -554,3 +554,57 @@ def test_handoff_row_reads_every_other_output_and_is_the_last_step():
     assert names[-1] == "handoff"
     others = {o for k, (_, o, _, _) in agent.STEPS.items() if k != "handoff"}
     assert set(agent.STEPS["handoff"][3]) == others
+
+
+GOOD_INFRA = """## Components
+| ID | name |
+|---|---|
+| K1 | Web app |
+| K2 | Database |
+
+## Infrastructure view
+```mermaid
+flowchart LR
+  subgraph Prod
+    N1[N1 web tier] --> N2[N2 database]
+  end
+```
+| ID | resource | components served |
+|---|---|---|
+| N1 | web tier | K1 |
+| N2 | database | K2 |
+
+## Resilience
+x
+"""
+
+
+def test_infra_gaps_accepts_a_complete_view(tmp_path):
+    assert agent.infra_gaps(tmp_path, GOOD_INFRA) == ""
+
+
+def test_infra_gaps_names_each_problem(tmp_path):
+    assert "section is missing" in agent.infra_gaps(tmp_path, "## Components\n| K1 | a |\n")
+    no_diagram = GOOD_INFRA.replace("```mermaid", "```text")
+    assert "no Mermaid diagram" in agent.infra_gaps(tmp_path, no_diagram)
+    assert "does not say which resource serves K2" in agent.infra_gaps(tmp_path, GOOD_INFRA.replace("| N2 | database | K2 |", "| N2 | database | - |"))
+    assert "does not show N3" in agent.infra_gaps(tmp_path, GOOD_INFRA.replace("| N2 | database | K2 |", "| N2 | database | K2 |\n| N3 | queue | K1 |"))
+    assert "no resource table" in agent.infra_gaps(tmp_path, GOOD_INFRA.replace("| N1 | web tier | K1 |\n| N2 | database | K2 |", "K1 K2"))
+
+
+def test_design_repairs_a_missing_infrastructure_view_once(tmp_path, monkeypatch):
+    doc, prompts = _setup(tmp_path, monkeypatch)
+    (tmp_path / "design.md").write_text("DES")
+    (tmp_path / "briefs").mkdir()
+    replies = iter(["## Components\n| K1 | a |\n", GOOD_INFRA])
+    monkeypatch.setattr(agent, "ask", lambda a, p: prompts.append(p) or next(replies))
+    monkeypatch.setattr(agent, "approve", lambda who: True)
+    agent.design([str(doc)])
+    assert len(prompts) == 2 and "Infrastructure view" in prompts[1]
+    assert "N1" in (tmp_path / "briefs/target-architecture.md").read_text()
+
+
+def test_design_template_asks_for_the_infrastructure_view():
+    text = (agent.PROMPTS / "design.md").read_text()
+    for needed in ("## Infrastructure view", "flowchart LR", "N1", "components served", "Do not invent quantities"):
+        assert needed in text, needed

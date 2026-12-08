@@ -423,6 +423,7 @@ function toast(msg,kind="info",ms=5000){const t=h("div",{class:"toast "+kind,rol
 const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 function md(src){const lines=esc(src||"").split("\n"),out=[];let i=0;const inl=t=>t.replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>");
 while(i<lines.length){const l=lines[i];
+ if(/^\s*```/.test(l)){const code=[];i++;while(i<lines.length&&!/^\s*```/.test(lines[i]))code.push(lines[i++]);i++;out.push("<pre style='overflow:auto;padding:8px;border:1px solid var(--line,#ccc);border-radius:6px'>"+code.join("\n")+"</pre>");continue}
  if(/^\|/.test(l)){const rows=[];while(i<lines.length&&/^\|/.test(lines[i])){if(!/^\|\s*:?-{2,}/.test(lines[i]))rows.push(lines[i].trim().replace(/^\||\|$/g,"").split("|"));i++}
   out.push("<table>"+rows.map((r,k)=>"<tr>"+r.map(c=>(k?"<td>":"<th>")+inl(c.trim())+(k?"</td>":"</th>")).join("")+"</tr>").join("")+"</table>");continue}
  const m=l.match(/^(#{1,4}) (.*)/);if(m){out.push(`<h${Math.min(m[1].length+1,4)}>${inl(m[2])}</h${Math.min(m[1].length+1,4)}>`);i++;continue}
