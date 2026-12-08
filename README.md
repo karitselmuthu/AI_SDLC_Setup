@@ -29,30 +29,10 @@ Facts (test results, counts, verdicts, status) are computed by plain code from r
 
 ## How the pieces fit
 
-```mermaid
-flowchart TB
-    IN["Issues (csv, json, markdown)<br/>and SRE follow-ups"] --> T["Work Intake agent<br/>4 steps"]
-    T --> G1{{"Product owner<br/>approves the scope"}}
-    DOC["Project description,<br/>RFP, notes"] --> A
-    G1 -->|"approved scope"| A["Architect agent<br/>12 steps"]
-    A --> G2{{"Named reviewers sign<br/>each step, each role separately"}}
-    G2 -->|"solution baseline<br/>(versioned, read-only)"| C["Coding agent<br/>9 steps"]
-    C --> G3{{"Human reviewer decides the merge<br/>(the agent never merges or pushes)"}}
-    G3 -->|"change on its own branch<br/>and hand-off package"| R["Review agent<br/>10 steps"]
-    G3 -->|"change and hand-off package"| Q["QA agent<br/>10 steps"]
-    R --> G4{{"Tech lead decides<br/>the findings"}}
-    Q --> G5{{"QA lead and a developer approve,<br/>a release owner reads the recommendation"}}
-    G4 -->|"disposition record"| M["Release agent<br/>9 steps"]
-    G5 -->|"quality recommendation"| M
-    M --> G6{{"Release Manager<br/>approves production"}}
-    G6 -->|"deployment log, rollout health"| S["SRE agent<br/>9 steps"]
-    S --> G7{{"On-call engineer owns the incident<br/>(the agent is read-only by default)"}}
-    G7 -.->|"follow-up actions<br/>tagged sre:incident"| IN
-    Q -.->|"open defects"| C
-    R -.->|"undecided Critical<br/>and High findings"| C
-```
+![The lifecycle: Work Intake, Architect, Coding, Review and QA, Release and SRE. Each agent ends at a named person's approval, and defects, findings and incident follow-ups flow back.](docs/images/lifecycle.png)
+*Each box shows how many steps the agent runs and who approves it. Dashed arrows send work back; the accent arrow carries follow-ups from live incidents to Work Intake.*
 
-Every box with two curly sides is a person. Dotted arrows send work back. Underneath all of it, shared services record what happened: the approvals ledger, the staleness checks and the hash-chained audit log (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the detailed views).
+Every agent ends at a person: the gate on each box names who approves it, and nothing moves on until they do. Underneath all of it, shared services record what happened: the approvals ledger, the staleness checks and the hash-chained audit log (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the detailed views).
 
 | Agent | Who approves (each role signs separately) |
 |---|---|
@@ -106,20 +86,7 @@ Outputs go to `$SDLC_WORKSPACE/<agent>/briefs/`; without that variable they go t
 
 ### How a step works
 
-```mermaid
-flowchart LR
-    P["Prompt template<br/>and shared rules"] --> RUN
-    E["Approved outputs<br/>of the earlier steps"] --> RUN
-    D["Your source documents<br/>(data only, scanned for<br/>instruction-like lines)"] --> RUN
-    RUN["claude CLI<br/>read-only tools, role, spend cap"] --> DR["Draft"]
-    DR --> CK{"Coverage check<br/>(plain code, not a prompt)"}
-    CK -->|"something is missing"| RP["One automatic repair pass"] --> HUM
-    CK -->|"complete"| HUM{{"A person reviews"}}
-    HUM -->|"feedback"| RUN
-    HUM -->|"approves<br/>(each role separately)"| LED[("Approvals ledger<br/>step, file hash, role")]
-    LED --> NEXT["The next step may run"]
-    LED -.->|"an earlier step is approved again<br/>or the file is edited"| ST["Later steps are flagged stale"]
-```
+A step reads three things: its prompt template with the shared rules, the approved outputs of the earlier steps, and your source documents (treated as data only, and scanned for instruction-like lines). It runs the `claude` CLI with read-only tools, a role and a spend cap, and produces a draft. Plain-code coverage checks then look for anything missing, and one automatic repair pass fixes what it can. A person reviews the draft and either sends feedback (the step runs again) or approves it, each role separately. The approval is written to the approvals ledger (step, file hash, role), and only then may the next step run. If an earlier step is approved again or its file is edited, the later steps are flagged stale.
 
 The coverage checks are plain code, not prompts. For example, the design must trace every requirement (`R-001`...), the fit assessment must assess every component and interface, and the delivery approach must handle every exception.
 
@@ -769,6 +736,9 @@ Host and Origin check and a per-run token on every change, so another web page c
 computer's browser can approve (see Users and permissions). Documents can only be read from a fixed list of file names inside the project.
 
 ## Repository layout
+
+![How the folder fits together: reviewers use the page, which runs the seven agents; each agent reads its prompts, calls the Claude CLI through one shared model runner, and writes drafts to project folders; the runner logs audit and cost records; tests use a fake model call.](docs/images/folder-map.png)
+*The folders and how they connect. The accent box is where the work happens.*
 
 ```
 README.md, LICENSE, pytest.ini, notify.env.example     the entry points and settings
