@@ -1,0 +1,73 @@
+{
+ "agents": {
+  "architect": {
+   "allow": [],
+   "mode": "default",
+   "policy": "dbf9fd8993",
+   "tools": "Read,Grep,Glob"
+  },
+  "coder": {
+   "allow": [],
+   "mode": "default",
+   "policy": "dbf9fd8993",
+   "tools": "Read,Grep,Glob"
+  },
+  "coder-edit": {
+   "allow": [],
+   "mode": "default",
+   "policy": "ade59f9b47",
+   "tools": "Read,Grep,Glob,Edit,Write"
+  },
+  "coder-test": {
+   "allow": [],
+   "mode": "default",
+   "policy": "ade59f9b47",
+   "tools": "Read,Grep,Glob,Edit,Write"
+  },
+  "qa": {
+   "allow": [],
+   "mode": "default",
+   "policy": "dbf9fd8993",
+   "tools": "Read,Grep,Glob"
+  },
+  "qa-test": {
+   "allow": [],
+   "mode": "default",
+   "policy": "ade59f9b47",
+   "tools": "Read,Grep,Glob,Edit,Write"
+  },
+  "release": {
+   "allow": [],
+   "mode": "default",
+   "policy": "dbf9fd8993",
+   "tools": "Read,Grep,Glob"
+  },
+  "review": {
+   "allow": [],
+   "mode": "default",
+   "policy": "dbf9fd8993",
+   "tools": "Read,Grep,Glob"
+  },
+  "sre": {
+   "allow": [],
+   "mode": "default",
+   "policy": "dbf9fd8993",
+   "tools": "Read,Grep,Glob"
+  },
+  "triage": {
+   "allow": [],
+   "mode": "default",
+   "policy": "dbf9fd8993",
+   "tools": "Read,Grep,Glob"
+  }
+ },
+ "deny_for_all": [
+  "Read(.env*)",
+  "Edit(.env*)",
+  "Write(.env*)",
+  "Edit(.github/**)",
+  "Write(.github/**)",
+  "Bash(git push:*)",
+  "Bash(rm -rf:*)"
+ ]
+}

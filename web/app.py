@@ -41,6 +41,7 @@ import audit  # noqa: E402
 import chain  # noqa: E402
 import skipplan  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import tool_registry  # noqa: E402  (tool_registry.py at the project root: what every agent's model call may do)
 import notify  # noqa: E402  (web/notify.py: email notices)
 import users  # noqa: E402  (web/users.py: sign-in, sessions, the two kinds of user)
 from http.cookies import SimpleCookie  # noqa: E402
@@ -548,6 +549,11 @@ def run_records(pid, limit=30):
         e = r.get("event")
         if e == "start":
             s.update(prompt_version=r.get("prompt_version", ""), inputs=len(r.get("inputs", [])), flagged=r.get("instruction_like_lines", 0))
+        elif e == "tool_call":
+            s["tools"] = s.get("tools", 0) + 1
+            s["tool_errors"] = s.get("tool_errors", 0) + bool(r.get("error"))
+        elif e == "tool_denied":
+            s["denied"] = s.get("denied", 0) + 1
         elif e == "model_call":
             s["calls"] += 1
             s["usd"] = round(s["usd"] + float(r.get("usd", 0)), 4)
@@ -1553,6 +1559,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, audit_view(q))
                 body = audit_csv(audit_view(q, limit=100000)["rows"])
                 return self._send(200, body, "text/csv", headers={"Content-Disposition": 'attachment; filename="audit.csv"'})
+            if u.path == "/api/tools":
+                return self._send(200, tool_registry.registry())
             if u.path == "/api/roles":
                 self._need_admin()
                 return self._send(200, users.ROLES)
