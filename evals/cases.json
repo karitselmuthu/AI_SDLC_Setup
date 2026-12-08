@@ -17,5 +17,172 @@
   "inputs": {
    "rfp.md": "docs/architect/samples/rfp.md"
   }
+ },
+ {
+  "id": "triage-prioritize-clear",
+  "agent": "triage",
+  "step": "prioritize",
+  "before": [
+   {
+    "step": "import",
+    "docs": {
+     "issues.csv": "id,title,description,acceptance,scope,dependencies,requester\nSHOP-1,Guest checkout,Let a visitor buy without creating an account by entering an email address and card details on one page.,Visitor can pay without an account; Order confirmation is emailed within one minute,Checkout page only,none,Head of Growth\nSHOP-2,Saved carts,Keep a signed-in customer's cart for 30 days across devices.,Cart survives sign-out; Cart expires after 30 days,Cart service only,SHOP-1,Head of Growth\nSHOP-3,Refund status page,Show the customer every refund state from requested to paid on the order page.,Page lists every refund state; Page links the support form,Order page only,none,Support lead\nSHOP-4,Gift wrap option,Let customers add gift wrap to an order for a flat fee at checkout.,Option appears at checkout; Fee shown before payment,Checkout page only,SHOP-1,Marketing\n"
+    }
+   },
+   {
+    "step": "readiness"
+   }
+  ]
+ },
+ {
+  "id": "triage-prioritize-vague",
+  "agent": "triage",
+  "step": "prioritize",
+  "before": [
+   {
+    "step": "import",
+    "docs": {
+     "issues.csv": "id,title,description,acceptance,scope,dependencies,requester\nOPS-1,Make search fast,The search should be fast and user friendly and robust etc.,,,none,CEO\nOPS-2,New dashboard,Build a modern dashboard. Layout TBD.,It looks good,,OPS-3,Sales\nOPS-3,Data feed,Feed that the dashboard needs. Depends on OPS-2 being decided first?,Feed is available,Feed service,OPS-2,Sales\nOPS-4,Fix typo on pricing page,Change 'recieve' to 'receive' on the pricing page.,Typo is corrected,Pricing page only,none,Support lead\n"
+    }
+   },
+   {
+    "step": "readiness"
+   }
+  ]
+ },
+ {
+  "id": "qa-usecases",
+  "agent": "qa",
+  "step": "usecases",
+  "docs": {
+   "requirements.md": "# Library loans: requirements\n\nR1. A member can borrow up to 5 books at a time.\nR2. A loan lasts 21 days and can be renewed once if no one has reserved the book.\nR3. A librarian can mark a book lost after 60 days overdue.\nR4. Members see their loans and due dates after signing in.\nR5. Reserved books are held for 3 days.\n"
+  },
+  "repo": {
+   "files": {
+    "README.md": "# Loans\nA small library loans service.\n",
+    "app.py": "def borrow(member, book, loans):\n    if len([l for l in loans if l['member'] == member]) >= 5:\n        raise ValueError('limit reached')\n    loans.append(dict(member=member, book=book, due=21))\n    return loans\n",
+    "tests/test_app.py": "from app import borrow\n\n\ndef test_borrow_adds_a_loan():\n    assert borrow('a', 'b', [])[0]['book'] == 'b'\n"
+   },
+   "changes": {}
+  },
+  "args": [
+   "--repo",
+   "{repo}"
+  ]
+ },
+ {
+  "id": "qa-scope",
+  "agent": "qa",
+  "step": "scope",
+  "docs": {
+   "ticket.md": "# Ticket LOAN-7: Renew a loan\n\nA member can renew a loan once for 14 more days, unless another member has reserved the book.\n\n## Acceptance criteria\n- AC1: Renewal succeeds when the book has no reservation and was not renewed before.\n- AC2: Renewal is refused with a clear message when the book is reserved.\n- AC3: Renewal is refused with a clear message when the loan was already renewed once.\n",
+   "design.md": "# Design note\n\nThe loans service exposes POST /loans/{id}/renew. It reads the reservation table and the renewals counter on the loan row. Errors return 409 with a message code.\n"
+  }
+ },
+ {
+  "id": "coder-understand-clear",
+  "agent": "coder",
+  "step": "understand",
+  "inputs": {
+   "ticket.md": "docs/coder/samples/ticket.md"
+  }
+ },
+ {
+  "id": "coder-understand-conflicting",
+  "agent": "coder",
+  "step": "understand",
+  "docs": {
+   "ticket.md": "# Ticket LOAN-12: Late fees\n\nAs a librarian I want late fees calculated automatically.\n\n## Acceptance criteria\n- AC1: A fee of 0.25 per day is charged for each overdue book.\n- AC2: The fee is capped at 5.00 per book.\n\n## Board notes\n- Meeting 3 May: finance says the cap is 10.00 per book.\n- Meeting 9 May: the director says there is no cap, to be confirmed.\n- Nobody has said whether children's books are charged.\n"
+  }
+ },
+ {
+  "id": "review-security",
+  "agent": "review",
+  "step": "security",
+  "repo": {
+   "files": {
+    "app.py": "import sqlite3\n\n\ndef find_member(db, name):\n    return db.execute('SELECT * FROM members WHERE name = ?', (name,)).fetchall()\n\n\ndef renew(loan):\n    if loan['renewals'] >= 1:\n        raise ValueError('already renewed')\n    loan['due'] += 14\n    loan['renewals'] += 1\n    return loan\n"
+   },
+   "changes": {
+    "app.py": "import sqlite3\n\nADMIN_TOKEN = 'letmein-1234'\n\n\ndef find_member(db, name):\n    return db.execute(\"SELECT * FROM members WHERE name = '\" + name + \"'\").fetchall()\n\n\ndef renew(loan):\n    if loan['renewals'] >= 1:\n        raise ValueError('already renewed')\n    loan['due'] += 14\n    loan['renewals'] += 1\n    return loan\n"
+   }
+  },
+  "before": [
+   {
+    "step": "context",
+    "docs": {
+     "ticket.md": "# Ticket LOAN-7: Renew a loan\n\nA member can renew a loan once for 14 more days, unless another member has reserved the book.\n\n## Acceptance criteria\n- AC1: Renewal succeeds when the book has no reservation and was not renewed before.\n- AC2: Renewal is refused with a clear message when the book is reserved.\n- AC3: Renewal is refused with a clear message when the loan was already renewed once.\n"
+    },
+    "args": [
+     "--repo",
+     "{repo}"
+    ]
+   }
+  ],
+  "args": [
+   "--repo",
+   "{repo}"
+  ]
+ },
+ {
+  "id": "review-correctness",
+  "agent": "review",
+  "step": "correctness",
+  "repo": {
+   "files": {
+    "app.py": "import sqlite3\n\n\ndef find_member(db, name):\n    return db.execute('SELECT * FROM members WHERE name = ?', (name,)).fetchall()\n\n\ndef renew(loan):\n    if loan['renewals'] >= 1:\n        raise ValueError('already renewed')\n    loan['due'] += 14\n    loan['renewals'] += 1\n    return loan\n"
+   },
+   "changes": {
+    "app.py": "import sqlite3\n\n\ndef find_member(db, name):\n    return db.execute('SELECT * FROM members WHERE name = ?', (name,)).fetchall()\n\n\ndef renew(loan):\n    if loan['renewals'] > 1:\n        raise ValueError('already renewed')\n    loan['due'] += 14\n    loan['renewals'] += 1\n    return loan\n"
+   }
+  },
+  "before": [
+   {
+    "step": "context",
+    "docs": {
+     "ticket.md": "# Ticket LOAN-7: Renew a loan\n\nA member can renew a loan once for 14 more days, unless another member has reserved the book.\n\n## Acceptance criteria\n- AC1: Renewal succeeds when the book has no reservation and was not renewed before.\n- AC2: Renewal is refused with a clear message when the book is reserved.\n- AC3: Renewal is refused with a clear message when the loan was already renewed once.\n"
+    },
+    "args": [
+     "--repo",
+     "{repo}"
+    ]
+   }
+  ],
+  "args": [
+   "--repo",
+   "{repo}"
+  ]
+ },
+ {
+  "id": "release-request-complete",
+  "agent": "release",
+  "step": "request",
+  "docs": {
+   "release-request.md": "# Release request REL-41\n\n- Artifact: loans-service image\n- Version: 2.4.1\n- Source commit: 9f3c2ab7d1e4\n- Build record: ci/builds/8812\n- Checksum: sha256:4be1c0aa91d2\n- Target environment: production\n- Promotion path: staging then production\n- Release window: Tuesday 10:00-12:00 UTC\n- Change freeze: none in force\n- Release Manager: R. Okafor\n- Rollback criteria: error rate above 2% for 10 minutes, or p95 latency above 800 ms\n- Dependencies: none\n- Linked change: CHG-2291\n\nQA report: all 14 planned tests passed. Review: no open Critical or High findings.\n"
+  }
+ },
+ {
+  "id": "release-request-missing-facts",
+  "agent": "release",
+  "step": "request",
+  "docs": {
+   "release-request.md": "# Release request REL-42\n\n- Artifact: loans-service image\n- Version: 2.5.0\n- Target environment: production\n- Release window: sometime this week\n- Rollback criteria: roll back if it looks bad\n\nQA is happy. Please go ahead.\n"
+  }
+ },
+ {
+  "id": "sre-context-complete",
+  "agent": "sre",
+  "step": "context",
+  "docs": {
+   "service-entry.md": "# Service catalog: loans-api\n\n- Name: loans-api\n- Tier: 1\n- Owner: Library platform team (owner: M. Chen)\n- On-call rotation: library-platform-primary\n- Escalation path: primary on-call, then platform lead, then head of engineering\n- SLO: 99.9% of requests succeed over 30 days; p95 under 500 ms\n- Runbook: runbooks/loans-api.md (restart, scale, roll back)\n- Alerts: HighErrorRate (page), SlowRequests (ticket)\n"
+  }
+ },
+ {
+  "id": "sre-context-missing-facts",
+  "agent": "sre",
+  "step": "context",
+  "docs": {
+   "service-entry.md": "# Service catalog: reports-api\n\n- Name: reports-api\n- Tier: 2\n- Owner: unknown, the original team was reorganised\n- SLO: none written\n- Alerts: HighErrorRate (page)\n"
+  }
  }
 ]

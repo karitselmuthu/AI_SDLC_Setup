@@ -6,7 +6,10 @@
 Each case starts the real command-line agent in a fresh temporary workspace, answers every approval prompt with "y" (a test workspace, never a project), and reads the
 run record (runs.jsonl): did the first draft pass the step's checks (no repair), did the step's checks end up met, how many calls, what it cost.
 A change of prompt (the prompt version is a hash of the agent's docs/<agent>/*.md) or of model shows up as a new row group in `compare`.
-A case in cases.json: id, agent, step, files (path inside the agent's workspace folder -> text), inputs (file name -> path of a repository file to copy and pass to the agent).
+A case in cases.json: id, agent, step, files (path inside the agent's workspace folder -> text), inputs (file name -> path of a repository file to copy and pass to the agent),
+docs (file name -> text, written to the workspace's inputs folder and passed to the agent), repo (a scratch git repository: {"files": {...}, "changes": {...}}, committed, then
+changed; passed as --repo, and "args" may use {repo}), and before (earlier steps to run first, each {"step", "docs", "args"}, so a step that needs approved earlier output can
+be tested; only the last step, the one under test, is scored).
 """
 import argparse
 import collections
@@ -23,6 +26,32 @@ CODE = HERE.parent
 RESULTS = HERE / "results.jsonl"
 
 
+def make_repo(ws, spec):
+    repo = ws / "repo"
+    for rel, text in spec.get("files", {}).items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, check=True)
+    repo.mkdir(exist_ok=True)
+    git("init", "-q")
+    git("add", "-A")
+    git("-c", "user.name=eval", "-c", "user.email=eval@example.test", "commit", "-q", "--allow-empty", "-m", "base")
+    for rel, text in spec.get("changes", {}).items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    return repo
+
+
+def write_docs(ws, docs):
+    out = []
+    for name, text in docs.items():
+        f = ws / "inputs" / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        out.append(str(f))
+    return out
+
+
 def run_case(case, model=None):
     ws = pathlib.Path(tempfile.mkdtemp(prefix=f"eval_{case['id']}_"))
     for rel, text in case.get("files", {}).items():
@@ -35,16 +64,23 @@ def run_case(case, model=None):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text((CODE / src).read_text())
         inputs.append(str(f))
+    repo = make_repo(ws, case["repo"]) if case.get("repo") else None
+    sub = lambda args: [str(repo) if a == "{repo}" else a for a in args]
     env = dict(os.environ, SDLC_WORKSPACE=str(ws), SDLC_RUNS_LOG=str(ws / "runs.jsonl"), SDLC_CORRECTIONS_LOG=str(ws / "corrections.jsonl"),
                SDLC_BLOCK_UNMET="0", SDLC_SEPARATION="0")  # the harness answers "y" to everything and scores the drafts, so the approval rules are off in its scratch workspace
     if model:
         env[f"SDLC_MODEL_{case['agent'].upper()}"] = model
     t0 = time.time()
-    try:
-        subprocess.run([sys.executable, str(CODE / case["agent"] / "agent.py"), case["step"], *inputs], input="y\n" * 12, capture_output=True, text=True, env=env, timeout=1500)
-    except subprocess.TimeoutExpired:
-        pass
+    runs = [dict(step=b["step"], docs=b.get("docs", {}), args=b.get("args", [])) for b in case.get("before", [])] + [dict(step=case["step"], docs=case.get("docs", {}), args=case.get("args", []), inputs=inputs)]
+    for r in runs:
+        try:
+            subprocess.run([sys.executable, str(CODE / case["agent"] / "agent.py"), r["step"], *r.get("inputs", []), *write_docs(ws, r["docs"]), *sub(r["args"])], input="y\n" * 12,
+                           capture_output=True, text=True, env=env, timeout=1500)
+        except subprocess.TimeoutExpired:
+            pass
     rows = [json.loads(x) for x in (ws / "runs.jsonl").read_text().splitlines()] if (ws / "runs.jsonl").exists() else []
+    starts = [r["run"] for r in rows if r["event"] == "start"]
+    rows = [r for r in rows if r["run"] == starts[-1]] if starts else rows  # score the step under test only
     ev = lambda name: [r for r in rows if r["event"] == name]
     start, end, comp = (ev("start") or [{}])[0], (ev("end") or [{}])[-1], ev("completion")
     return dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), case=case["id"], agent=case["agent"], step=case["step"], prompt_version=start.get("prompt_version", ""),

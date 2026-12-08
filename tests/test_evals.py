@@ -9,8 +9,13 @@ E = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(E)
 
 
+REAL_RUN = subprocess.run
+
+
 def fake_agent(monkeypatch, events, seen):
     def run(cmd, **kw):
+        if cmd[0] == "git":
+            return REAL_RUN(cmd, **kw)  # the scratch repository is real; only the agent is replaced
         seen.append((cmd, kw))
         ws = pathlib.Path(kw["env"]["SDLC_WORKSPACE"])
         (ws / "runs.jsonl").write_text("".join(json.dumps(dict(run="r", **e)) + "\n" for e in events))
@@ -65,3 +70,28 @@ def test_the_shipped_cases_are_well_formed_and_point_at_real_files():
     for c in cases:
         assert (root / c["agent"] / "agent.py").exists() and c["step"]
         assert all((root / src).exists() for src in c.get("inputs", {}).values())
+
+
+def test_a_case_can_run_earlier_steps_with_documents_and_a_scratch_repo_and_scores_only_the_last(monkeypatch):
+    seen = []
+    fake_agent(monkeypatch, GOOD, seen)
+    case = dict(id="c4", agent="review", step="security", repo=dict(files={"a.py": "x = 1\n"}, changes={"a.py": "x = 2\n"}), args=["--repo", "{repo}"],
+                before=[dict(step="context", docs={"ticket.md": "AC1"}, args=["--repo", "{repo}"])], docs={})
+    r = E.run_case(case)
+    assert [c[0][2] for c in seen] == ["context", "security"]
+    ws = pathlib.Path(seen[0][1]["env"]["SDLC_WORKSPACE"])
+    first = seen[0][0]
+    assert first[3] == str(ws / "inputs" / "ticket.md") and first[-2:] == ["--repo", str(ws / "repo")] and seen[1][0][-2:] == ["--repo", str(ws / "repo")]
+    assert (ws / "inputs" / "ticket.md").read_text() == "AC1"
+    assert "x = 2" in (ws / "repo" / "a.py").read_text() and REAL_RUN(["git", "-C", str(ws / "repo"), "diff", "--stat"], capture_output=True, text=True).stdout.strip()
+    assert r["outcome"] == "completed"
+
+
+def test_every_agent_has_at_least_two_cases_and_each_case_names_its_documents():
+    root = pathlib.Path(__file__).resolve().parents[1]
+    cases = json.loads((root / "evals" / "cases.json").read_text())
+    by = {}
+    for c in cases:
+        by[c["agent"]] = by.get(c["agent"], 0) + 1
+        assert c.get("docs") or c.get("inputs") or c.get("before") or c.get("files"), c["id"]
+    assert set(by) == {"triage", "architect", "coder", "qa", "review", "release", "sre"} and min(by.values()) >= 2
