@@ -1,5 +1,7 @@
 # AI SDLC Setup
 
+[![ci](https://github.com/karitselmuthu/AI_SDLC_Setup/actions/workflows/ci.yml/badge.svg)](https://github.com/karitselmuthu/AI_SDLC_Setup/actions/workflows/ci.yml)
+
 AI agents that take a piece of work through the software lifecycle, **with a person approving at every gate**. Nothing an agent writes is final:
 every output is a draft, and only a named human reviewer can approve it (or send it back with feedback).
 
@@ -758,7 +760,7 @@ Tests are named `test_<area>.py` and grouped by agent, page and shared layer.
 pytest -q
 ```
 
-The tests use a fake model call. They check the plumbing, the coverage checks, the approval and baseline logic, and that each prompt contains its required rules.
+The suite runs on every push and pull request on Python 3.9 and 3.12 (see the badge at the top; the workflow is `.github/workflows/ci.yml`). The tests use a fake model call. They check the plumbing, the coverage checks, the approval and baseline logic, and that each prompt contains its required rules.
 They do not judge the quality of what the model writes. For that, run the steps on the sample documents and read the output.
 
 ### Acceptance cases
