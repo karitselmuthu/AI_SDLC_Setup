@@ -4,7 +4,7 @@ import stat
 
 import pytest
 
-from architect import baseline
+from agents.architect import baseline
 
 STEPS = {  # name: (template, file, reviewer, prior files), mirrors agent.STEPS in miniature
     "a": ("a.md", "a.md", "r", []),

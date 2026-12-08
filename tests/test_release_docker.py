@@ -7,8 +7,8 @@ import sys
 
 import pytest
 
-from release import docker_profile as D
-from release import agent as RL
+from agents.release import docker_profile as D
+from agents.release import agent as RL
 from test_release import rl, plan, record, run, text, REQUEST, CROSS  # noqa: F401
 
 NEW_ID, OLD_ID = "b" * 64, "a" * 64

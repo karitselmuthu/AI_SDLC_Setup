@@ -6,9 +6,9 @@ import sys
 import pytest
 
 from sdlc import core
-from architect import baseline
-from coder import agent as C
-from triage import agent as T
+from agents.architect import baseline
+from agents.coder import agent as C
+from agents.triage import agent as T
 
 CSV = """id,title,description,acceptance criteria,scope,dependencies,requester,priority
 SHOP-1,Add guest checkout,"Let a shopper pay without creating an account so that fewer carts are abandoned at the sign-in wall during checkout.","Guest can pay with a card; Order confirmation email is sent to the entered address; Guest order appears in the admin order list",Checkout page only; no account creation,none,Head of Growth,High

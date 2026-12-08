@@ -7,7 +7,7 @@ import pathlib
 import subprocess
 import time
 
-from coder import agent as C
+from agents.coder import agent as C
 
 _CACHE = {}  # repo -> (time, hash): the page asks on every poll, hashing a repository each time would be wasteful
 TTL = 5.0

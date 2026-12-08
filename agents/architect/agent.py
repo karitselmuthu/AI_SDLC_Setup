@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Architect agent. Owns everything architect-related.
 
-Usage: python architect/agent.py <step> FILE...      (FILEs: RFPs, notes, diagrams, inventories, standards)
+Usage: python agents/architect/agent.py <step> FILE...      (FILEs: RFPs, notes, diagrams, inventories, standards)
 Each step reads earlier steps' outputs from briefs/ automatically and writes its own there.
 Steps: see STEPS below.
 """
@@ -15,12 +15,12 @@ from datetime import datetime, timezone
 CODE = pathlib.Path(__file__).resolve().parent
 # where outputs go (briefs/ and baseline/): next to the code, or in a project workspace when SDLC_WORKSPACE is set (the web app)
 HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "architect" if os.environ.get("SDLC_WORKSPACE") else CODE
-PROMPTS = CODE.parent / "docs" / "architect"  # the prompt template for each step, and samples/
-sys.path.insert(0, str(CODE.parent))  # so `import core` works when run as a script
+PROMPTS = CODE.parent.parent / "docs" / "architect"  # the prompt template for each step, and samples/
+sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script  # so `import core` works when run as a script
 
 from sdlc import core  # noqa: E402
 from sdlc.core import approve, ask, flagged, false_approval  # noqa: E402,F401  (shared safety checks live in core)
-from architect import baseline  # noqa: E402
+from agents.architect import baseline  # noqa: E402
 
 core.AGENTS["architect"] = dict(
     role="You are the Architect Agent. Draft the spec, map dependencies, qualify opportunities, "

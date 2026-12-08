@@ -6,8 +6,8 @@ import json
 import pytest
 
 from sdlc import core
-from architect import baseline
-from coder import agent, handoff
+from agents.architect import baseline
+from agents.coder import agent, handoff
 
 import test_handoff as TH
 from test_handoff import repo  # noqa: F401  (the fixture: a work repository on the step 5 branch)

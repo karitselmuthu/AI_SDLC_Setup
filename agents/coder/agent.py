@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Coding agent. Each step writes its output to coder/briefs/ and loops until named humans approve it.
-  python coder/agent.py understand TICKET [FILE...] [--repo PATH]   1. read the ticket, design and repo; plan
-  python coder/agent.py inspect --repo PATH [FILE...]                2. inspect the repo; evidence-based plan
-  python coder/agent.py detect --repo PATH [FILE...]                 3. detect the stack: manifests, CI, versions
-  python coder/agent.py plan --repo PATH [FILE...]                   4. bounded change plan: each AC mapped to changes
-  python coder/agent.py implement --repo PATH                        5. implement the approved plan on a new git branch
-  python coder/agent.py tests --repo PATH [--check CMD]...           6. developer tests, then run the local checks
-  python coder/agent.py review --repo PATH                           7. review the whole diff before handoff
-  python coder/agent.py pr --repo PATH                               8. prepare the pull request description
-  python coder/agent.py handoff --repo PATH [--no-decision]          9. human handoff package; the reviewer decides
+  python agents/coder/agent.py understand TICKET [FILE...] [--repo PATH]   1. read the ticket, design and repo; plan
+  python agents/coder/agent.py inspect --repo PATH [FILE...]                2. inspect the repo; evidence-based plan
+  python agents/coder/agent.py detect --repo PATH [FILE...]                 3. detect the stack: manifests, CI, versions
+  python agents/coder/agent.py plan --repo PATH [FILE...]                   4. bounded change plan: each AC mapped to changes
+  python agents/coder/agent.py implement --repo PATH                        5. implement the approved plan on a new git branch
+  python agents/coder/agent.py tests --repo PATH [--check CMD]...           6. developer tests, then run the local checks
+  python agents/coder/agent.py review --repo PATH                           7. review the whole diff before handoff
+  python agents/coder/agent.py pr --repo PATH                               8. prepare the pull request description
+  python agents/coder/agent.py handoff --repo PATH [--no-decision]          9. human handoff package; the reviewer decides
 Steps 1-4 only read. Step 5 edits, one planned change at a time, only the files that change lists, on a new branch.
 Step 6 edits test files only, on that same branch, and the code (not the model) runs the repository's local checks.
 Steps 7 and 8 only read. They never push and never open the pull request: they print the commands for a human to run.
@@ -29,14 +29,14 @@ from datetime import datetime, timezone
 CODE = pathlib.Path(__file__).resolve().parent
 # where outputs go (briefs/): next to the code, or in a project workspace when SDLC_WORKSPACE is set (the web app)
 HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "coder" if os.environ.get("SDLC_WORKSPACE") else CODE
-PROMPTS = CODE.parent / "docs" / "coder"  # the prompt for each step, and samples/
-sys.path.insert(0, str(CODE.parent))  # so `import core` works when run as a script
+PROMPTS = CODE.parent.parent / "docs" / "coder"  # the prompt for each step, and samples/
+sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script  # so `import core` works when run as a script
 
 from sdlc import audit  # noqa: E402
 from sdlc import core  # noqa: E402
 from sdlc.core import approve, ask, flagged, false_approval  # noqa: E402
-from architect import baseline  # noqa: E402
-from coder import adapters, diffscan, handoff, stack  # noqa: E402  (the generic approval ledger: log_approval and problems)
+from agents.architect import baseline  # noqa: E402
+from agents.coder import adapters, diffscan, handoff, stack  # noqa: E402  (the generic approval ledger: log_approval and problems)
 
 core.AGENTS["coder"] = dict(
     role="You are the Coding Agent. In these steps you only read and plan: never edit files, run commands or write "

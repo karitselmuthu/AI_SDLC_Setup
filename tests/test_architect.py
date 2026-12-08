@@ -3,7 +3,7 @@ import pathlib
 import pytest
 
 from sdlc import core
-from architect import agent
+from agents.architect import agent
 
 REAL_PROMPTS = agent.PROMPTS  # the real docs/architect folder, before any test redirects it
 
@@ -452,7 +452,7 @@ def test_approving_a_step_writes_the_ledger_and_a_rejection_does_not(tmp_path, m
 
 def _approved_pipeline(tmp_path, monkeypatch):
     """Every step's output exists and is approved, in order, as after a clean run of steps 1-10."""
-    from architect import baseline
+    from agents.architect import baseline
     doc, prompts = _setup(tmp_path, monkeypatch)
     (tmp_path / "handoff.md").write_text("HANDOFF")
     briefs = tmp_path / "briefs"
@@ -487,7 +487,7 @@ def test_handoff_refuses_when_an_artifact_was_edited_after_approval(tmp_path, mo
 
 def test_handoff_refuses_when_an_earlier_step_was_rerun_and_approved_later(tmp_path, monkeypatch):
     import pytest
-    from architect import baseline
+    from agents.architect import baseline
     doc, prompts = _approved_pipeline(tmp_path, monkeypatch)
     (tmp_path / "briefs/requirements.md").write_text("R-001 revised after the meeting")
     baseline.log_approval(tmp_path / "briefs", "discover", tmp_path / "briefs/requirements.md", "reviewer")
@@ -517,7 +517,7 @@ def test_handoff_repairs_a_missing_requirement_or_follow_up(tmp_path, monkeypatc
     doc, prompts = _approved_pipeline(tmp_path, monkeypatch)
     (tmp_path / "briefs/requirements.md").write_text("R-001 R-002")
     (tmp_path / "briefs/opportunity-record.md").write_text("F1 F2")
-    from architect import baseline
+    from agents.architect import baseline
 
     def sign(step, f):  # every required role signs the current content
         rev = agent.STEPS[step][2]

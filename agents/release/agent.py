@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Release agent: controlled promotion of one approved artifact. Each step writes to release/briefs/ and loops until a named human approves it.
-  python release/agent.py request REQUEST [FILE...]    1. the release record (model drafts, code verifies every value is in the documents)
-  python release/agent.py readiness                    2. readiness decision, built by code from the QA, review and pull-request records
-  python release/agent.py plan [--aws-profile FILE]    3. rollout plan with health checks and rollback (model drafts, code checks; --aws-profile: AWS Lambda commands come from code)
-  python release/agent.py provenance [--repo PATH]     4. artifact identity and an immutable release candidate, by code
-  python release/agent.py config [--repo PATH]         5. target configuration and secret references (never values), by code
-  python release/agent.py promote [--repo PATH] [--dry-run]        6. runs the approved promotion commands, only after the Release Manager approves them
-  python release/agent.py monitor [--repo PATH]        7. samples the health checks and applies the plan's pause and rollback thresholds
-  python release/agent.py rollback [--manual]          8. runs the pre-approved rollback when a threshold was reached
-  python release/agent.py close                        9. the release history, by code
+  python agents/release/agent.py request REQUEST [FILE...]    1. the release record (model drafts, code verifies every value is in the documents)
+  python agents/release/agent.py readiness                    2. readiness decision, built by code from the QA, review and pull-request records
+  python agents/release/agent.py plan [--aws-profile FILE]    3. rollout plan with health checks and rollback (model drafts, code checks; --aws-profile: AWS Lambda commands come from code)
+  python agents/release/agent.py provenance [--repo PATH]     4. artifact identity and an immutable release candidate, by code
+  python agents/release/agent.py config [--repo PATH]         5. target configuration and secret references (never values), by code
+  python agents/release/agent.py promote [--repo PATH] [--dry-run]        6. runs the approved promotion commands, only after the Release Manager approves them
+  python agents/release/agent.py monitor [--repo PATH]        7. samples the health checks and applies the plan's pause and rollback thresholds
+  python agents/release/agent.py rollback [--manual]          8. runs the pre-approved rollback when a threshold was reached
+  python agents/release/agent.py close                        9. the release history, by code
 The agent never builds, never approves a production release, and never runs anything the Release Manager did not approve. The model has read-only tools and
 writes two documents; everything that touches an environment is plain code, one recorded step at a time, with secrets masked.
 """
@@ -24,19 +24,19 @@ from datetime import datetime, timezone
 
 CODE = pathlib.Path(__file__).resolve().parent
 HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "release" if os.environ.get("SDLC_WORKSPACE") else CODE
-PROMPTS = CODE.parent / "docs" / "release"
-sys.path.insert(0, str(CODE.parent))
+PROMPTS = CODE.parent.parent / "docs" / "release"
+sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script
 
 from sdlc import audit  # noqa: E402
 from sdlc import core  # noqa: E402
 from sdlc.core import ask, flagged, false_approval, approve  # noqa: E402
-from architect import baseline  # noqa: E402
-from coder import agent as C, diffscan  # noqa: E402
-from qa import agent as Q  # noqa: E402
-from release import adapters as A  # noqa: E402
-from release import aws as AWS  # noqa: E402
-from release import docker_profile as DOCKER  # noqa: E402
-from review import agent as RV  # noqa: E402
+from agents.architect import baseline  # noqa: E402
+from agents.coder import agent as C, diffscan  # noqa: E402
+from agents.qa import agent as Q  # noqa: E402
+from agents.release import adapters as A  # noqa: E402
+from agents.release import aws as AWS  # noqa: E402
+from agents.release import docker_profile as DOCKER  # noqa: E402
+from agents.review import agent as RV  # noqa: E402
 
 core.AGENTS["release"] = dict(
     role="You are the Release Agent, a senior release manager. You only read: never run commands, deploy, roll back, edit files, build, approve a release or "
@@ -411,7 +411,7 @@ def aws_profile(briefs, path=None):
         try:
             prof = json.loads(pathlib.Path(path).read_text())
         except (OSError, ValueError):
-            sys.exit("--profile: the file must be JSON (see release/aws.py or release/docker_profile.py for the fields).")
+            sys.exit("--profile: the file must be JSON (see agents/release/aws.py or agents/release/docker_profile.py for the fields).")
         if bad := profile_module(prof).validate(prof):
             sys.exit("--profile: " + "; ".join(bad))
         briefs.mkdir(parents=True, exist_ok=True)

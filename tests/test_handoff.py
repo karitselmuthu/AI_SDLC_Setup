@@ -5,8 +5,8 @@ import subprocess
 
 import pytest
 
-from architect import baseline
-from coder import agent
+from agents.architect import baseline
+from agents.coder import agent
 
 REAL = agent.PROMPTS
 BRANCH = "coder/20260101-000000"

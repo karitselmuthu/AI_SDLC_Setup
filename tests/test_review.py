@@ -1,4 +1,4 @@
-"""The Review agent (review/agent.py): nine steps, the model replaced by canned replies. What matters: every finding cites real code, nothing is fixed or
+"""The Review agent (agents/review/agent.py): nine steps, the model replaced by canned replies. What matters: every finding cites real code, nothing is fixed or
 approved by the agent, uncertain concerns are labelled, compliance is never claimed, and the scorecard and the routed list come from code."""
 import pathlib
 import subprocess
@@ -7,8 +7,8 @@ import pytest
 
 from sdlc import core
 from sdlc import skipplan
-from coder import agent as C
-from review import agent as R
+from agents.coder import agent as C
+from agents.review import agent as R
 
 TICKET = "# T-1\nAC1: add returns the sum.\nAC2: add rejects non-numbers.\n"
 TABLE = lambda h, rows: "| " + " | ".join(h) + " |\n|" + "---|" * len(h) + "\n" + "\n".join("| " + " | ".join(r) + " |" for r in rows) + "\n"
@@ -298,7 +298,7 @@ def test_a_repair_pass_says_why_it_was_needed(rv, monkeypatch, capsys):
 
 def test_change_diff_survives_a_binary_untracked_file(tmp_path):
     import subprocess
-    from review import agent as R
+    from agents.review import agent as R
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
     (tmp_path / "doc.pdf").write_bytes(b"%PDF-1.4\n\xe8\xff\x00 binary \xc3\x28")

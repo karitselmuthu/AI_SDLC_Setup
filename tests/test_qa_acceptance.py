@@ -1,8 +1,8 @@
 """The QA agent's 18 acceptance cases (the user's table). One test per case, named after it."""
 import pytest
 
-from coder import agent as C
-from qa import agent as Q
+from agents.coder import agent as C
+from agents.qa import agent as Q
 from test_qa import DOCS, TABLE, TICKET, qa  # noqa: F401  (qa is a fixture)
 
 SCOPE = DOCS["STEP 1"]

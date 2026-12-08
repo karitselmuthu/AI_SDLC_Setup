@@ -1,5 +1,5 @@
-"""The diff scanner (coder/diffscan.py): plain code that finds secrets, unsafe defaults, swallowed errors and leftovers."""
-from coder import diffscan as d
+"""The diff scanner (agents/coder/diffscan.py): plain code that finds secrets, unsafe defaults, swallowed errors and leftovers."""
+from agents.coder import diffscan as d
 
 
 def _scan(*lines, path="src/app.py", files=()):

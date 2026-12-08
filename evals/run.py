@@ -75,7 +75,7 @@ def run_case(case, model=None, variant="", extra_env=None):
     runs = [dict(step=b["step"], docs=b.get("docs", {}), args=b.get("args", [])) for b in case.get("before", [])] + [dict(step=case["step"], docs=case.get("docs", {}), args=case.get("args", []), inputs=inputs)]
     for r in runs:
         try:
-            subprocess.run([sys.executable, str(CODE / case["agent"] / "agent.py"), r["step"], *r.get("inputs", []), *write_docs(ws, r["docs"]), *sub(r["args"])], input="y\n" * 12,
+            subprocess.run([sys.executable, str(CODE / "agents" / case["agent"] / "agent.py"), r["step"], *r.get("inputs", []), *write_docs(ws, r["docs"]), *sub(r["args"])], input="y\n" * 12,
                            capture_output=True, text=True, env=env, timeout=1500)
         except subprocess.TimeoutExpired:
             pass

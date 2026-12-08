@@ -27,7 +27,7 @@ def registry():
 
 def _defined():
     for m in MODULES:
-        importlib.import_module(f"{m}.agent")  # each module registers its agents in core.AGENTS
+        importlib.import_module(f"agents.{m}.agent")  # each module registers its agents in core.AGENTS
     return dict(deny_for_all=core.DENY, agents={name: dict(tools=cfg["tools"], mode=cfg.get("mode", "default"), allow=cfg.get("allow", []), policy=core.policy_hash(cfg))
                                                   for name, cfg in sorted(core.AGENTS.items())
                                                   if name in MODULES or name.split("-")[0] in MODULES})  # only the seven agents' own configurations

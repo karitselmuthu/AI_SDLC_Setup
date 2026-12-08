@@ -8,9 +8,9 @@ One overview and three detail views. Every arrow is a handoff of a named artifac
 |---|---|---|
 | Approvals ledger | One JSON line per approval: step, file, sha256, reviewer role. Status is read from here, never from what a model says. | `<stage>/briefs/approvals.log` |
 | Baseline | An immutable `baseline/vN` copy of the approved Architect artifacts with a manifest of hashes and approvers. | `architect/baseline/` |
-| Staleness | A step goes stale when an earlier step is re-approved, its file is edited after approval, or the scope, design or code it was approved against changes (hash recorded at the click). | `baseline.problems`, `chain.py`, `web/app.py` |
+| Staleness | A step goes stale when an earlier step is re-approved, its file is edited after approval, or the scope, design or code it was approved against changes (hash recorded at the click). | `baseline.problems`, `sdlc/chain.py`, `web/app.py` |
 | Evidence manifest | What the approvals cover: each stage's closing document, hash and approvers, the code fingerprint, waivers, stale steps. | `GET /api/projects/<id>/evidence` |
-| Audit log | One append-only, hash-chained log: who, what, on what, result, when. Release and SRE commands are not run if they cannot be recorded. | `projects/<id>/audit.jsonl`, `python audit.py verify` |
+| Audit log | One append-only, hash-chained log: who, what, on what, result, when. Release and SRE commands are not run if they cannot be recorded. | `projects/<id>/audit.jsonl`, `python3 -m sdlc.audit verify` |
 | Artifact records | The documents themselves, each a draft until a person approves it. | `<stage>/briefs/` |
 
 ## Overview
@@ -99,7 +99,7 @@ Provenance locks the artifact hash and promotion re-checks it, so Release deploy
 
 An unsupported adapter, an unrunnable check, or missing evidence is reported as **not run, blocked, a gap or not verified**. It is never shown as passed.
 
-To add a stack, add an adapter in `coder/adapters.py` (and `review/adapters.py`, `release` adapters for a deployment target); the plan then lists it instead of the gap.
+To add a stack, add an adapter in `agents/coder/adapters.py` (and `agents/review/adapters.py`, `release` adapters for a deployment target); the plan then lists it instead of the gap.
 
 ## Acceptance checks and where they are tested
 
@@ -113,7 +113,7 @@ To add a stack, add an adapter in `coder/adapters.py` (and `review/adapters.py`,
 | SRE cannot change production without policy, allowlist and approval | `test_remediation_is_refused_and_nothing_runs_unless_every_condition_holds`, `test_an_action_not_on_the_allowlist_never_runs_even_if_it_was_recommended` |
 | Unsupported adapters and missing evidence are unverified | `test_targets_with_no_adapter_are_disclosed_as_unsupported_and_never_assumed`, `test_missing_evidence_is_told_apart_from_failed_evidence_and_blocks_production` |
 | Approvals, answers, runs, commands and decisions are auditable | `test_rows_are_chained_and_tampering_is_detected`, `test_a_release_command_is_recorded_and_is_not_run_when_it_cannot_be_recorded`, `test_the_audit_log_records_runs_and_answers_with_who_and_stays_verifiable` |
-| SRE follow-ups trace back to Work Intake | `test_sre_follow_ups_become_issues_that_say_they_need_detail` (issues tagged `sre:<incident>`, made by `sre_followups` in `triage/agent.py`) |
+| SRE follow-ups trace back to Work Intake | `test_sre_follow_ups_become_issues_that_say_they_need_detail` (issues tagged `sre:<incident>`, made by `sre_followups` in `agents/triage/agent.py`) |
 
 ## What this does not do
 

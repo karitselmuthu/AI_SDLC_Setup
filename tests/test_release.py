@@ -6,11 +6,11 @@ import subprocess
 import pytest
 
 from sdlc import core
-from architect import baseline
-from coder import agent as C
-from qa import agent as Q
-from release import agent as RL
-from review import agent as RV
+from agents.architect import baseline
+from agents.coder import agent as C
+from agents.qa import agent as Q
+from agents.release import agent as RL
+from agents.review import agent as RV
 
 TABLE = lambda h, rows: "| " + " | ".join(h) + " |\n|" + "---|" * len(h) + "\n" + "\n".join("| " + " | ".join(r) + " |" for r in rows) + "\n"
 REQUEST = ("# Release request\nArtifact: dist/app.tar\nVersion: 1.4.2\nSource commit: {commit}\nChecksum: {sha}\nTarget environment: production\nPromotion path: staging -> production\n"

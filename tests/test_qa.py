@@ -1,4 +1,4 @@
-"""The QA agent (qa/agent.py): ten steps, the model replaced by canned replies. What matters: facts come from code, QA edits test files only,
+"""The QA agent (agents/qa/agent.py): ten steps, the model replaced by canned replies. What matters: facts come from code, QA edits test files only,
 nothing is approved by the model, and the recommendation is never a release decision."""
 import pathlib
 import subprocess
@@ -6,8 +6,8 @@ import subprocess
 import pytest
 
 from sdlc import core
-from coder import agent as C
-from qa import agent as Q
+from agents.coder import agent as C
+from agents.qa import agent as Q
 
 TICKET = "# T-1\nAC1: add returns the sum.\nAC2: add rejects non-numbers.\n"
 TABLE = lambda h, rows: "| " + " | ".join(h) + " |\n|" + "---|" * len(h) + "\n" + "\n".join("| " + " | ".join(r) + " |" for r in rows) + "\n"

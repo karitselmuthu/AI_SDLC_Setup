@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """SRE agent: supports service reliability and incident response for one service. The on-call engineer owns the incident; the agent is read-only by default.
 Each step writes to sre/briefs/ and loops until a named human approves it.
-  python sre/agent.py context CATALOG [DOC...]                          1. service context from the catalog, SLOs, alert rules, runbooks (model; code checks every fact)
-  python sre/agent.py health --metrics M.csv [--events E.jsonl] [--logs L.txt] [--max-age MIN]   2. service health from evidence snapshots, with freshness (code)
-  python sre/agent.py risks                                             3. SLO burn, alert rules, capacity and recurring signals, prioritized (code)
-  python sre/agent.py triage INCIDENT_NOTE                              4. timeline, observed facts kept apart from hypotheses (model; every claim cites evidence)
-  python sre/agent.py recommend                                         5. least risky runbook action, with risk and rollback (model; nothing is run)
-  python sre/agent.py remediate --policy P.json --allowlist A.json [--action NAME] [--repo CWD]   6. runs an allowlisted action only if policy and a person allow it (code)
-  python sre/agent.py updates                                           7. status, impact and handoff text for the on-call engineer to send (model)
-  python sre/agent.py recovery [--metrics M.csv ...]                    8. recovery criteria checked against the service's own indicators (code); a person decides closure
-  python sre/agent.py review                                            9. incident review draft: facts by code, analysis by the model
+  python agents/sre/agent.py context CATALOG [DOC...]                          1. service context from the catalog, SLOs, alert rules, runbooks (model; code checks every fact)
+  python agents/sre/agent.py health --metrics M.csv [--events E.jsonl] [--logs L.txt] [--max-age MIN]   2. service health from evidence snapshots, with freshness (code)
+  python agents/sre/agent.py risks                                             3. SLO burn, alert rules, capacity and recurring signals, prioritized (code)
+  python agents/sre/agent.py triage INCIDENT_NOTE                              4. timeline, observed facts kept apart from hypotheses (model; every claim cites evidence)
+  python agents/sre/agent.py recommend                                         5. least risky runbook action, with risk and rollback (model; nothing is run)
+  python agents/sre/agent.py remediate --policy P.json --allowlist A.json [--action NAME] [--repo CWD]   6. runs an allowlisted action only if policy and a person allow it (code)
+  python agents/sre/agent.py updates                                           7. status, impact and handoff text for the on-call engineer to send (model)
+  python agents/sre/agent.py recovery [--metrics M.csv ...]                    8. recovery criteria checked against the service's own indicators (code); a person decides closure
+  python agents/sre/agent.py review                                            9. incident review draft: facts by code, analysis by the model
 Steps 1 to 3 are the refreshable service record (sre/service/). Steps 4 to 9 belong to one incident (sre/incidents/INC-<date>-<n>/), opened with
-  python sre/agent.py incident open "TITLE"   |   incident list   |   incident pin [--incident ID]   (bring a refreshed service record into an open incident, on purpose)
-and take --incident ID when more than one is open. Evidence is read from snapshot files (see sre/evidence.py). Production changes need a policy that allows them, an allowlisted action, and a person's yes.
+  python agents/sre/agent.py incident open "TITLE"   |   incident list   |   incident pin [--incident ID]   (bring a refreshed service record into an open incident, on purpose)
+and take --incident ID when more than one is open. Evidence is read from snapshot files (see agents/sre/evidence.py). Production changes need a policy that allows them, an allowlisted action, and a person's yes.
 """
 import hashlib
 import json
@@ -26,17 +26,17 @@ from datetime import datetime, timedelta, timezone
 
 CODE = pathlib.Path(__file__).resolve().parent
 HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "sre" if os.environ.get("SDLC_WORKSPACE") else CODE
-PROMPTS = CODE.parent / "docs" / "sre"
-sys.path.insert(0, str(CODE.parent))
+PROMPTS = CODE.parent.parent / "docs" / "sre"
+sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script
 
 from sdlc import core  # noqa: E402
 from sdlc.core import ask, flagged, false_approval, approve  # noqa: E402
-from architect import baseline  # noqa: E402
-from coder import agent as C  # noqa: E402
-from qa import agent as Q  # noqa: E402
-from release import agent as RL  # noqa: E402
-from review import agent as RV  # noqa: E402  (shared: the reason-relevance test)  (shared: run_cmd, scrub, passes, rows, clean, stated)
-from sre import evidence as E  # noqa: E402
+from agents.architect import baseline  # noqa: E402
+from agents.coder import agent as C  # noqa: E402
+from agents.qa import agent as Q  # noqa: E402
+from agents.release import agent as RL  # noqa: E402
+from agents.review import agent as RV  # noqa: E402  (shared: the reason-relevance test)  (shared: run_cmd, scrub, passes, rows, clean, stated)
+from agents.sre import evidence as E  # noqa: E402
 
 core.AGENTS["sre"] = dict(
     role="You are the SRE Agent, a senior site reliability engineer. You only read: never run commands, change production, restart, scale, roll back, edit files or "
@@ -119,7 +119,7 @@ def resolve_incident(arg=None, closed_ok=False):
         return live[0]
     if not live and closed_ok and ids:
         return ids[-1]  # the review of the latest incident, once it is closed
-    sys.exit("No incident is open. Open one first: python sre/agent.py incident open \"TITLE\"" if not live else f"Several incidents are open ({', '.join(live)}). Say which with --incident ID.")
+    sys.exit("No incident is open. Open one first: python agents/sre/agent.py incident open \"TITLE\"" if not live else f"Several incidents are open ({', '.join(live)}). Say which with --incident ID.")
 
 
 def briefs_for(name, incident=None):

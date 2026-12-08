@@ -88,7 +88,7 @@ def test_render_names_who_raised_each_finding_and_flags_disagreement_and_gaps():
 
 
 def test_the_review_pilot_gives_the_parent_the_reconciled_table_and_one_analyst_per_concern(monkeypatch, tmp_path):
-    from review import agent as R
+    from agents.review import agent as R
     calls = []
     monkeypatch.setattr(S, "delegate_findings", lambda name, prompt, role, roots: (calls.append((name, prompt, roots)),
                         dict(name=name, findings=[dict(severity="high", claim="Hard coded token", file="app.py", line=3, quote="ADMIN_TOKEN")], dropped=[], confidence="high", not_checked=[]))[1])
@@ -101,5 +101,5 @@ def test_the_review_pilot_gives_the_parent_the_reconciled_table_and_one_analyst_
 
 def test_the_pilot_is_off_unless_the_switch_is_set():
     import inspect
-    from review import agent as R
+    from agents.review import agent as R
     assert 'os.environ.get("SDLC_REVIEW_SUBAGENTS") == "1"' in inspect.getsource(R.run_step)

@@ -1,5 +1,5 @@
-"""The stack scanner (coder/stack.py): finds the files that define a project's stack. Plain code, no model."""
-from coder import stack
+"""The stack scanner (agents/coder/stack.py): finds the files that define a project's stack. Plain code, no model."""
+from agents.coder import stack
 
 
 def _repo(tmp_path, *paths):

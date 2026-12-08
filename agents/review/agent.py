@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Review agent: a senior engineering reviewer for one proposed change. Each step writes to review/briefs/ and loops until a named human approves it.
-  python review/agent.py context TICKET [FILE...] --repo PATH [--base REF]   1. scope, inputs, requirement-to-change map (also writes change.diff)
-  python review/agent.py correctness --repo PATH                             2. correctness and design fit
-  python review/agent.py interfaces --repo PATH                              3. interfaces and compatibility
-  python review/agent.py security --repo PATH                                4. security and privacy
-  python review/agent.py reliability --repo PATH                             5. reliability and performance
-  python review/agent.py accessibility --repo PATH                           6. accessibility and usability (user-facing changes)
-  python review/agent.py cost --repo PATH                                    7. cost and compliance implications
-  python review/agent.py verify --repo PATH                                  8. re-read the code for every finding
-  python review/agent.py report                                              9. findings and scorecard, built by code (no model)
-  python review/agent.py disposition --dispositions FILE.json                10. the tech lead's decision on every Critical or High finding: fix, defer or waive (code)
+  python agents/review/agent.py context TICKET [FILE...] --repo PATH [--base REF]   1. scope, inputs, requirement-to-change map (also writes change.diff)
+  python agents/review/agent.py correctness --repo PATH                             2. correctness and design fit
+  python agents/review/agent.py interfaces --repo PATH                              3. interfaces and compatibility
+  python agents/review/agent.py security --repo PATH                                4. security and privacy
+  python agents/review/agent.py reliability --repo PATH                             5. reliability and performance
+  python agents/review/agent.py accessibility --repo PATH                           6. accessibility and usability (user-facing changes)
+  python agents/review/agent.py cost --repo PATH                                    7. cost and compliance implications
+  python agents/review/agent.py verify --repo PATH                                  8. re-read the code for every finding
+  python agents/review/agent.py report                                              9. findings and scorecard, built by code (no model)
+  python agents/review/agent.py disposition --dispositions FILE.json                10. the tech lead's decision on every Critical or High finding: fix, defer or waive (code)
 It reviews. It never edits code, runs tests, approves a release or merges: tools are read-only. Every finding must cite a file and line that exist.
 Unresolved Critical and High findings are routed to a person. Facts (counts, coverage, the routed list) come from code, not from a model.
 """
@@ -22,16 +22,16 @@ from datetime import datetime, timezone
 
 CODE = pathlib.Path(__file__).resolve().parent
 HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "review" if os.environ.get("SDLC_WORKSPACE") else CODE
-PROMPTS = CODE.parent / "docs" / "review"
-sys.path.insert(0, str(CODE.parent))
+PROMPTS = CODE.parent.parent / "docs" / "review"
+sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script
 
 from sdlc import core  # noqa: E402
 from sdlc import subagents as S  # noqa: E402
 from sdlc.core import ask, flagged, false_approval, approve  # noqa: E402
-from architect import baseline  # noqa: E402
-from coder import agent as C, diffscan  # noqa: E402
-from review import adapters  # noqa: E402
-from qa import agent as Q  # noqa: E402  (shared helpers: archive, tail, sections_missing, ids_missing, ac_ids, privacy)
+from agents.architect import baseline  # noqa: E402
+from agents.coder import agent as C, diffscan  # noqa: E402
+from agents.review import adapters  # noqa: E402
+from agents.qa import agent as Q  # noqa: E402  (shared helpers: archive, tail, sections_missing, ids_missing, ac_ids, privacy)
 
 core.AGENTS["review"] = dict(
     role="You are the Review Agent, a senior engineering reviewer. You only read: never edit files, run commands, fix code, run tests, approve a "

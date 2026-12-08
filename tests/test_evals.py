@@ -34,7 +34,7 @@ def test_a_case_runs_the_real_agent_in_a_scratch_workspace_with_its_files_and_in
     r = E.run_case(dict(id="c1", agent="architect", step="design", files={"briefs/requirements.md": "R-001"}, inputs={"rfp.md": "docs/architect/samples/rfp.md"}), "haiku")
     cmd, kw = seen[0]
     ws = pathlib.Path(kw["env"]["SDLC_WORKSPACE"])
-    assert cmd[1].endswith("architect/agent.py") and cmd[2] == "design" and cmd[3] == str(ws / "inputs" / "rfp.md") and (ws / "architect" / "briefs" / "requirements.md").read_text() == "R-001"
+    assert cmd[1].endswith("agents/architect/agent.py") and cmd[2] == "design" and cmd[3] == str(ws / "inputs" / "rfp.md") and (ws / "architect" / "briefs" / "requirements.md").read_text() == "R-001"
     assert kw["env"]["SDLC_MODEL_ARCHITECT"] == "haiku" and kw["input"].startswith("y\n") and kw["env"]["SDLC_RUNS_LOG"] == str(ws / "runs.jsonl")
     assert kw["env"]["SDLC_BLOCK_UNMET"] == "0" and kw["env"]["SDLC_SEPARATION"] == "0"
     assert (r["repair_needed"], r["final_met"], r["calls"], r["usd"], r["prompt_version"], r["outcome"]) == (False, True, 1, 0.02, "abc123", "completed")
@@ -68,7 +68,7 @@ def test_the_shipped_cases_are_well_formed_and_point_at_real_files():
     cases = json.loads((root / "evals" / "cases.json").read_text())
     assert cases and len({c["id"] for c in cases}) == len(cases)
     for c in cases:
-        assert (root / c["agent"] / "agent.py").exists() and c["step"]
+        assert (root / "agents" / c["agent"] / "agent.py").exists() and c["step"]
         assert all((root / src).exists() for src in c.get("inputs", {}).values())
 
 

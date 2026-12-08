@@ -8,8 +8,8 @@ import subprocess
 import pytest
 
 from sdlc import core
-from architect import baseline
-from coder import adapters, agent, diffscan, stack
+from agents.architect import baseline
+from agents.coder import adapters, agent, diffscan, stack
 
 import test_coder as TC
 import test_handoff as TH

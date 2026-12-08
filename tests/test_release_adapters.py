@@ -3,8 +3,8 @@ import subprocess
 
 import pytest
 
-from release import adapters as A
-from release import agent as RL
+from agents.release import adapters as A
+from agents.release import agent as RL
 from test_release import CROSS, TABLE, plan, record, rl, siblings, staged, text, run  # noqa: F401  (rl is a fixture)
 
 

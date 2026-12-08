@@ -18,7 +18,7 @@ The AWS Lambda profile was only ever tested with a fake CLI, so it is L1 and L2 
 
 ## 2. Platforms
 
-"Release unit" is what is promoted; "Release target kind" is the checklist the Release agent already applies to the plan (`release/adapters.py`).
+"Release unit" is what is promoted; "Release target kind" is the checklist the Release agent already applies to the plan (`agents/release/adapters.py`).
 
 | Platform | Release unit | Release target kind | Health signal | Rollback | Local rehearsal |
 |---|---|---|---|---|---|

@@ -14,8 +14,8 @@ import time
 import pytest
 
 from sdlc import audit
-from architect import agent as A, baseline
-from coder import agent as C
+from agents.architect import agent as A, baseline
+from agents.coder import agent as C
 import test_handoff as TH
 from web import app
 
@@ -23,11 +23,11 @@ ROOT = app.ROOT
 FAKE = textwrap.dedent('''
     import os, pathlib, sys
     sys.path.insert(0, os.environ["FAKE_ROOT"])
-    from architect import baseline
+    from agents.architect import baseline
     step, which = sys.argv[1], sys.argv[2]
     if os.environ.get("FAKE_FAIL"):
         print("Cannot do this yet: something is wrong", flush=True); sys.exit(1)
-    mod = __import__(which + ".agent", fromlist=["STEPS"])
+    mod = __import__("agents." + which + ".agent", fromlist=["STEPS"])
     _, file, roles, _ = mod.STEPS[step]
     roles = roles if isinstance(roles, list) else [roles]
     briefs = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / which / "briefs"
@@ -394,7 +394,7 @@ def test_a_failing_step_shows_the_error_and_is_not_approved(web, monkeypatch):
 
 def test_the_real_coder_process_gets_the_workspace_and_reports_its_own_refusal_without_any_model_call(web, tmp_path, monkeypatch):
     # the coder refuses before any model is called when an earlier output is not approved, so this runs the REAL agent safely and offline
-    monkeypatch.setattr(app, "build_cmd", lambda agent, step, args: [sys.executable, "-u", str(ROOT / agent / "agent.py"), step, *args])
+    monkeypatch.setattr(app, "build_cmd", lambda agent, step, args: [sys.executable, "-u", str(ROOT / "agents" / agent / "agent.py"), step, *args])
     pid = new(web)
     repo = tmp_path / "r"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -406,10 +406,10 @@ def test_the_real_coder_process_gets_the_workspace_and_reports_its_own_refusal_w
 
 
 def test_the_workspace_setting_moves_the_agents_outputs_and_defaults_to_the_code_folder(tmp_path):
-    code = "import sys; sys.path.insert(0, %r); from %s import agent; print(agent.HERE)"
+    code = "import sys; sys.path.insert(0, %r); from agents.%s import agent; print(agent.HERE)"
     for which in ("architect", "coder"):
         env = {k: v for k, v in os.environ.items() if k != "SDLC_WORKSPACE"}
-        assert subprocess.run([sys.executable, "-c", code % (str(ROOT), which)], capture_output=True, text=True, env=env).stdout.strip() == str(ROOT / which)
+        assert subprocess.run([sys.executable, "-c", code % (str(ROOT), which)], capture_output=True, text=True, env=env).stdout.strip() == str(ROOT / "agents" / which)
         env["SDLC_WORKSPACE"] = str(tmp_path)
         assert subprocess.run([sys.executable, "-c", code % (str(ROOT), which)], capture_output=True, text=True, env=env).stdout.strip() == str(tmp_path / which)
 
@@ -417,7 +417,7 @@ def test_the_workspace_setting_moves_the_agents_outputs_and_defaults_to_the_code
 # ---------------------------------------------------------------- what each step is given ----------------------------
 
 def test_the_architect_is_given_the_approved_triage_scope_and_only_once_it_is_approved(web, tmp_path):
-    from triage import agent as T
+    from agents.triage import agent as T
     pid = new(web)
     p, ins = app.load(pid), tmp_path / "projects" / pid / "inputs"
     brief = str(ins / "project-brief.md")

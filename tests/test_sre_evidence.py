@@ -1,7 +1,7 @@
 """SRE evidence: parsing, freshness and the reliability arithmetic. No model, no network."""
 from datetime import datetime, timedelta, timezone
 
-from sre import evidence as E
+from agents.sre import evidence as E
 
 T0 = datetime(2026, 11, 24, 9, 0, tzinfo=timezone.utc)
 T = lambda m: T0 + timedelta(minutes=m)

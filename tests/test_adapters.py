@@ -1,4 +1,4 @@
-"""Stack adapters (coder/adapters.py): detect what a repository really uses, select only that technology's checks, and report
+"""Stack adapters (agents/coder/adapters.py): detect what a repository really uses, select only that technology's checks, and report
 what was not run and why. Repositories here are tiny fixtures in a temp dir; tool availability is faked so the tests do not
 depend on what is installed on the machine."""
 import json
@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from coder import adapters as a
+from agents.coder import adapters as a
 
 
 @pytest.fixture(autouse=True)

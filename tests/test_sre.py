@@ -7,9 +7,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from sdlc import core
-from architect import baseline
-from coder import agent as C
-from sre import agent as S
+from agents.architect import baseline
+from agents.coder import agent as C
+from agents.sre import agent as S
 
 T0 = datetime(2026, 11, 24, 9, 0, tzinfo=timezone.utc)
 NOW = datetime(2026, 11, 24, 10, 2, tzinfo=timezone.utc)

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from sdlc import core
-from coder import agent
+from agents.coder import agent
 
 REAL = agent.PROMPTS  # the real docs/coder folder, before any test redirects it
 
@@ -131,7 +131,7 @@ def test_tech_lead_and_ticket_owner_sign_separately_and_a_refusal_restarts(tmp_p
 
 # ---- step 2: inspect the repository ----------------------------------------------------------------------------
 
-from architect import baseline  # noqa: E402
+from agents.architect import baseline  # noqa: E402
 
 PLAN = "## Status\nDraft\n## Acceptance criteria\n| AC1 | a |\n| AC2 | b |\n## Implementation plan\n| S1 | a | x.py | AC1 |\n| S2 | b | y.py | AC2 |\n"
 INSPECTED = ("## Status\nDraft\n## Plan check\n| S1 | `src/app.py:3` | reuse | None | e | Confirmed |\n"

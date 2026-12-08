@@ -3,7 +3,7 @@ import json
 import subprocess
 
 from sdlc import core
-from architect import agent
+from agents.architect import agent
 from test_architect import _setup, rules_file  # noqa: F401
 
 
@@ -198,7 +198,7 @@ def test_model_calls_failed_checks_repairs_feedback_and_approvals_land_in_the_ru
 
 
 def test_a_refused_repair_and_a_failed_model_call_are_recorded(monkeypatch):
-    from review import agent as _review  # noqa: F401  (registers the review agent)
+    from agents.review import agent as _review  # noqa: F401  (registers the review agent)
     monkeypatch.setattr(core, "sessions", {})
     monkeypatch.setattr(core.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="Error: no network", stderr=""))
     with core.traced("review", "context"):
@@ -215,7 +215,7 @@ def test_work_intake_records_a_run_when_started_from_the_command_line(tmp_path):
     f.write_text(json.dumps([{"id": "A-1", "title": "t", "description": "d"}]))
     env = dict(__import__("os").environ, SDLC_WORKSPACE=str(tmp_path / "ws"), SDLC_RUNS_LOG=str(tmp_path / "ws" / "runs.jsonl"))
     (tmp_path / "ws").mkdir()
-    r = subprocess.run(["python3", str(core.ROOT / "triage" / "agent.py"), "import", str(f)], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+    r = subprocess.run(["python3", str(core.ROOT / "agents" / "triage" / "agent.py"), "import", str(f)], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
     rows = [json.loads(x) for x in (tmp_path / "ws" / "runs.jsonl").read_text().splitlines()]
     assert [x["event"] for x in rows] == ["start", "completion", "approval_requested", "end"] and rows[1]["met"] is True and rows[-1]["outcome"].startswith("error: EOFError") and rows[0]["agent"] == "triage" and rows[0]["inputs"][0]["sha256"], r.stderr[-300:]
 
@@ -351,7 +351,7 @@ import pytest  # noqa: E402
 def test_every_agent_records_a_run_from_the_command_line(tmp_path, agent_name, step):
     """Each agent is started in an empty workspace, so its gate stops it before any model call; the record still shows the start and why it stopped."""
     env = dict(__import__("os").environ, SDLC_WORKSPACE=str(tmp_path), SDLC_RUNS_LOG=str(tmp_path / "runs.jsonl"))
-    subprocess.run(["python3", str(core.ROOT / agent_name / "agent.py"), step], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
+    subprocess.run(["python3", str(core.ROOT / "agents" / agent_name / "agent.py"), step], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
     rows = [json.loads(x) for x in (tmp_path / "runs.jsonl").read_text().splitlines()]
     assert [r["event"] for r in rows] == ["start", "end"] and rows[0]["agent"] == agent_name and rows[0]["step"] == step
     assert rows[-1]["outcome"].startswith("stopped:") and rows[0]["prompt_version"] and rows[0]["limits"]["usd"] > 0 and rows[0]["limits"]["calls"] > 0
@@ -425,7 +425,7 @@ def test_the_model_call_event_names_the_tool_policy_that_applied(tmp_path, monke
 
 def test_a_step_can_start_in_a_workspace_that_has_no_folder_for_its_agent_yet(tmp_path, monkeypatch):
     """Found by the first evaluation run: the Architect created briefs/ without its parent, so a fresh workspace crashed. The page always created the parent first."""
-    from architect import agent as A
+    from agents.architect import agent as A
     src = tmp_path / "rfp.md"
     src.write_text("Build a portal.")
     monkeypatch.setattr(A, "HERE", tmp_path / "ws" / "architect")  # neither ws/ nor ws/architect/ exists
@@ -551,7 +551,7 @@ def test_the_approver_is_the_name_from_the_page_then_the_environment_then_the_co
 
 
 def test_a_real_approval_prompt_records_who_answered_in_the_run_and_the_ledger(tmp_path, monkeypatch):
-    from architect import baseline
+    from agents.architect import baseline
     f = tmp_path / "approver.json"
     f.write_text(json.dumps(dict(name="Carol")))
     monkeypatch.setenv("SDLC_APPROVER_FILE", str(f))

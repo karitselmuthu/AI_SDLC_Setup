@@ -1,7 +1,7 @@
 import json
 
 from sdlc import audit
-from architect import baseline
+from agents.architect import baseline
 
 
 def test_rows_are_chained_and_tampering_is_detected(tmp_path):
@@ -42,7 +42,7 @@ def test_an_approval_is_audited_with_who_what_and_the_content_hash(tmp_path):
 
 
 def test_a_release_command_is_recorded_and_is_not_run_when_it_cannot_be_recorded(tmp_path, monkeypatch):
-    from release import agent as R
+    from agents.release import agent as R
     marker = tmp_path / "ran"
     r = R.run_cmd(f"touch {marker}", tmp_path)
     assert r["rc"] == 0 and marker.exists()

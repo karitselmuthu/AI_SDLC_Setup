@@ -5,8 +5,8 @@ import subprocess
 import pytest
 
 from sdlc import skipplan
-from architect import agent as A, baseline
-from qa import agent as Q
+from agents.architect import agent as A, baseline
+from agents.qa import agent as Q
 from test_web import web, new, view, step, run, awaiting, app, wait  # noqa: F401
 
 THIN = "A meeting assistant. " * 10

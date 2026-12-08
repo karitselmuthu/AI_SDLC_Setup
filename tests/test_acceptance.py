@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from architect import agent, baseline
+from agents.architect import agent, baseline
 
 REAL = agent.PROMPTS  # the real docs/architect folder, before any test redirects it
 

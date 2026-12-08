@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """QA agent: a senior quality analyst for one software change. Each step writes to qa/briefs/ and loops until named humans approve it.
-  python qa/agent.py usecases --repo PATH                    0. optional: use cases the repository claims, each cited and mapped to code and tests
-  python qa/agent.py scope TICKET [FILE...] [--repo PATH]   1. requirements-to-test map, open questions, in/out of scope
-  python qa/agent.py risk                                    2. risk-based test plan
-  python qa/agent.py coverage [--repo PATH]                  3. test levels and types, coverage gaps
-  python qa/agent.py design [--repo PATH]                    4. scenarios and privacy-safe data
-  python qa/agent.py automate --repo PATH                    5. write test files only (never application code)
-  python qa/agent.py execute --repo PATH [--check CMD]...    6. the code runs the checks: pass / fail / blocked / not run
-  python qa/agent.py explore --repo PATH                     7. exploratory and regression assessment
-  python qa/agent.py nonfunctional --repo PATH               8. performance, accessibility, security ... against thresholds, or a gap
-  python qa/agent.py defects --repo PATH                     9. actionable defect reports, retest
-  python qa/agent.py recommend                               10. the recommendation (built by code, no model)
+  python agents/qa/agent.py usecases --repo PATH                    0. optional: use cases the repository claims, each cited and mapped to code and tests
+  python agents/qa/agent.py scope TICKET [FILE...] [--repo PATH]   1. requirements-to-test map, open questions, in/out of scope
+  python agents/qa/agent.py risk                                    2. risk-based test plan
+  python agents/qa/agent.py coverage [--repo PATH]                  3. test levels and types, coverage gaps
+  python agents/qa/agent.py design [--repo PATH]                    4. scenarios and privacy-safe data
+  python agents/qa/agent.py automate --repo PATH                    5. write test files only (never application code)
+  python agents/qa/agent.py execute --repo PATH [--check CMD]...    6. the code runs the checks: pass / fail / blocked / not run
+  python agents/qa/agent.py explore --repo PATH                     7. exploratory and regression assessment
+  python agents/qa/agent.py nonfunctional --repo PATH               8. performance, accessibility, security ... against thresholds, or a gap
+  python agents/qa/agent.py defects --repo PATH                     9. actionable defect reports, retest
+  python agents/qa/agent.py recommend                               10. the recommendation (built by code, no model)
 The agent can find defects and recommend fixes. It never edits application code, never approves its own High/Critical findings (a
 developer approves the defect report too) and never makes the release decision: a person does. Facts (counts, results, verdict) come from code.
 """
@@ -23,13 +23,13 @@ from datetime import datetime, timezone
 
 CODE = pathlib.Path(__file__).resolve().parent
 HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "qa" if os.environ.get("SDLC_WORKSPACE") else CODE
-PROMPTS = CODE.parent / "docs" / "qa"
-sys.path.insert(0, str(CODE.parent))
+PROMPTS = CODE.parent.parent / "docs" / "qa"
+sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script
 
 from sdlc import core  # noqa: E402
 from sdlc.core import approve, ask, flagged, false_approval  # noqa: E402
-from architect import baseline  # noqa: E402
-from coder import adapters, agent as C  # noqa: E402  (the Coder's helpers: tables, git, snapshot, checks)
+from agents.architect import baseline  # noqa: E402
+from agents.coder import adapters, agent as C  # noqa: E402  (the Coder's helpers: tables, git, snapshot, checks)
 
 core.AGENTS["qa"] = dict(
     role="You are the QA Agent, a senior quality analyst. In these steps you only read and write analysis: never edit files, run "
@@ -214,7 +214,7 @@ def high_acs(briefs):
 
 def privacy(text):
     """Sensitive values in a report or test file: credentials by the diff scanner, real-looking email addresses. Never print them."""
-    from coder import diffscan
+    from agents.coder import diffscan
     hits = [h for h in diffscan.scan([("doc", n, l) for n, l in enumerate(text.splitlines(), 1)]) if h["kind"] == "Secret"]
     bad = bool(hits) or bool(EMAIL.search(text))
     return ("The document contains what looks like a real credential or email address. Replace it with an invented, synthetic value "

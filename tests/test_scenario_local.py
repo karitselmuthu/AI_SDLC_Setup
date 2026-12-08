@@ -5,8 +5,8 @@ import pathlib
 import subprocess
 from datetime import datetime, timezone
 
-from release import agent as RL
-from release import docker_profile as D
+from agents.release import agent as RL
+from agents.release import docker_profile as D
 
 SPEC = importlib.util.spec_from_file_location("setup_scenario", pathlib.Path(__file__).resolve().parents[1] / "scenarios" / "local_container" / "setup_scenario.py")
 S = importlib.util.module_from_spec(SPEC)

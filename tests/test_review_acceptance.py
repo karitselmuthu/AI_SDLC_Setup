@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from review import agent as R
+from agents.review import agent as R
 from test_review import DOCS, F, HEAD, Row, TABLE, TICKET, rv, chain  # noqa: F401  (rv is a fixture)
 
 REPO_FILE = "`src/app.py:2`"

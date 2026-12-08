@@ -5,7 +5,7 @@
 
 A person enters the project information once, then follows four tracks (Architect 12 steps, Coder 9, Review 9, QA 10), and approves or sends
 back each draft in the browser. The page does NOT replace the agents or their guardrails: every step still runs as the same CLI process
-(`architect/agent.py`, `coder/agent.py`, `review/agent.py`, `qa/agent.py`) in a per-project workspace (SDLC_WORKSPACE), and the page only answers the `approve? [y/N]` prompt
+(`agents/architect/agent.py`, `agents/coder/agent.py`, `agents/review/agent.py`, `agents/qa/agent.py`) in a per-project workspace (SDLC_WORKSPACE), and the page only answers the `approve? [y/N]` prompt
 when a person clicks. Status comes from the approvals ledger (the same check the agents use), never from what a model says.
 
 Safety: it listens on 127.0.0.1 only, checks the Host and Origin headers, and needs a random token (embedded in the page) on every change,
@@ -30,13 +30,13 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from architect import agent as architect_agent, baseline  # noqa: E402
-from coder import agent as coder_agent, handoff  # noqa: E402
-from qa import agent as qa_agent  # noqa: E402
-from release import agent as release_agent  # noqa: E402
-from sre import agent as sre_agent  # noqa: E402
-from triage import agent as triage_agent  # noqa: E402
-from review import agent as review_agent  # noqa: E402
+from agents.architect import agent as architect_agent, baseline  # noqa: E402
+from agents.coder import agent as coder_agent, handoff  # noqa: E402
+from agents.qa import agent as qa_agent  # noqa: E402
+from agents.release import agent as release_agent  # noqa: E402
+from agents.sre import agent as sre_agent  # noqa: E402
+from agents.triage import agent as triage_agent  # noqa: E402
+from agents.review import agent as review_agent  # noqa: E402
 from sdlc import audit  # noqa: E402
 from sdlc import chain  # noqa: E402
 from sdlc import skipplan  # noqa: E402
@@ -46,7 +46,7 @@ from sdlc import tool_registry  # noqa: E402  (tool_registry.py at the project r
 import notify  # noqa: E402  (web/notify.py: email notices)
 import users  # noqa: E402  (web/users.py: sign-in, sessions, the two kinds of user)
 from http.cookies import SimpleCookie  # noqa: E402
-from coder import adapters  # noqa: E402
+from agents.coder import adapters  # noqa: E402
 
 PROJECTS = pathlib.Path(os.environ.get("SDLC_PROJECTS") or ROOT / "projects")
 MODS = {"architect": architect_agent, "coder": coder_agent, "review": review_agent, "qa": qa_agent, "release": release_agent, "sre": sre_agent, "triage": triage_agent}
@@ -840,7 +840,7 @@ def release_preview(pid):
     p = load(pid)
     if not p["repo"]:
         raise ValueError("Set the repository folder first (under 'Coder setup'): the release commands run there.")
-    r = subprocess.run([sys.executable, str(ROOT / "release" / "agent.py"), "promote", "--dry-run", "--repo", p["repo"]], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
+    r = subprocess.run([sys.executable, str(ROOT / "agents" / "release" / "agent.py"), "promote", "--dry-run", "--repo", p["repo"]], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
                        env=dict(os.environ, SDLC_WORKSPACE=str(pdir(pid))), cwd=str(pdir(pid)))
     return dict(ok=r.returncode == 0, text=((r.stdout or "") + (r.stderr or "")).strip()[-6000:])
 
@@ -907,7 +907,7 @@ def context(pid, agent):
         pl = adapters.plan(p["repo"])
         ctx.update(stacks=[x["name"] for x in pl["stacks"]], gaps=pl["gaps"], unsupported=pl["unsupported"])
     if agent == "review" and p["repo"] and pathlib.Path(p["repo"]).is_dir():
-        from coder import diffscan
+        from agents.coder import diffscan
         diff = review_agent.change_diff(p["repo"])
         files = review_agent.changed_files(diff)
         src = [f for f in files if not qa_agent.C.is_test_path(f)]
@@ -1108,7 +1108,7 @@ def step_args_rest(p, agent, step, d, src, notes):
 
 
 def build_cmd(agent, step, args):
-    return [sys.executable, "-u", str(ROOT / agent / "agent.py"), step, *args]
+    return [sys.executable, "-u", str(ROOT / "agents" / agent / "agent.py"), step, *args]
 
 
 # ------------------------------------------------------------------------------------------------ runs
@@ -1411,7 +1411,7 @@ def incident_action(pid, data):
     """Open an incident, select one or bring the latest service record into it. All by the SRE agent's own command, so the page and the command line cannot disagree."""
     if MANAGER.active(pid):
         raise ValueError("A step is running. Answer it or stop it first.")
-    run = lambda *a: subprocess.run([sys.executable, str(ROOT / "sre" / "agent.py"), "incident", *a], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+    run = lambda *a: subprocess.run([sys.executable, str(ROOT / "agents" / "sre" / "agent.py"), "incident", *a], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                                     env=dict(os.environ, SDLC_WORKSPACE=str(pdir(pid))), cwd=str(pdir(pid)))
     p = load(pid)
     if data.get("select"):

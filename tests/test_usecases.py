@@ -1,10 +1,10 @@
-"""The optional use-case audit (qa/agent.py, step "usecases"): the model lists use cases, code checks every citation against the repository and computes each
+"""The optional use-case audit (agents/qa/agent.py, step "usecases"): the model lists use cases, code checks every citation against the repository and computes each
 status. A use case cannot be reported as found, implemented or tested without evidence that exists."""
 import json
 
 import pytest
 
-from qa import agent as Q
+from agents.qa import agent as Q
 from test_web import app, new, web  # noqa: F401  (the web fixture and helper)
 
 README = "# Shop\n\nCustomers can place an order and pay by card.\nAdmins can refund an order.\n"
@@ -101,7 +101,7 @@ def test_an_approved_optional_step_counts_like_any_other(monkeypatch, web):
 
 def test_the_step_runs_through_the_engine_repairs_once_and_appends_the_computed_summary(repo, tmp_path, monkeypatch):
     import subprocess
-    from coder import agent as C
+    from agents.coder import agent as C
     for c in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@x.invalid", "commit", "-qm", "init"]):
         subprocess.run(["git", "-C", str(repo), *c], check=True, capture_output=True)
     monkeypatch.setattr(Q, "HERE", tmp_path / "qa")

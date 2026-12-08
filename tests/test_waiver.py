@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from architect import baseline
-from review import agent as R
-from release import agent as RL
+from agents.architect import baseline
+from agents.review import agent as R
+from agents.release import agent as RL
 from test_release import rl, sib, text as rtext  # noqa: F401
 from test_review import rv, chain  # noqa: F401
 

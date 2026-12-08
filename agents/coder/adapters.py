@@ -21,7 +21,7 @@ import re
 import shutil
 import subprocess
 
-from coder import stack
+from agents.coder import stack
 
 FRONT, BACK, MOBILE, DATA, DENG, INFRA, IFACE = ("Web frontend", "Backend services", "Mobile and desktop", "Data and databases",
                                                   "Data engineering and AI", "Infrastructure code", "Cross-stack interfaces")

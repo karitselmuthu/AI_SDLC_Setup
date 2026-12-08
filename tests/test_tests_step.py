@@ -6,8 +6,8 @@ import subprocess
 import pytest
 
 from sdlc import core
-from architect import baseline
-from coder import agent
+from agents.architect import baseline
+from agents.coder import agent
 
 REAL = agent.PROMPTS
 PLAN = "## Status\nDraft\n## Acceptance criteria\n| AC1 | a |\n| AC2 | b |\n## Implementation plan\n| S1 | x | AC1, AC2 |\n"

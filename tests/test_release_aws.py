@@ -5,8 +5,8 @@ import sys
 
 import pytest
 
-from release import aws as AWS
-from release import agent as RL
+from agents.release import aws as AWS
+from agents.release import agent as RL
 from test_release import rl, plan, run, text, CROSS  # noqa: F401
 
 PROFILE = dict(service="lambda", account_id="123456789012", region="eu-west-1", function="orders-api", alias="live", previous_alias="previous", package="dist/app.zip",

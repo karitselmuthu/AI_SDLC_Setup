@@ -7,13 +7,13 @@ every output is a draft, and only a named human reviewer can approve it (or send
 
 | Part | Role | What it produces | Steps | Run it |
 |---|---|---|---|---|
-| **Work Intake agent** | Product-side work intake manager | A register of the issues, a fixed-rule readiness score for each, a proposed order and the approved scope handed to design | 4 | `triage/agent.py` |
-| **Architect agent** | Solution architect for a sales opportunity | A versioned, approved solution baseline: requirements, architecture, delivery approach, estimate, proposal | 12 | `architect/agent.py` |
-| **Coding agent** | Developer for one approved ticket | A reviewed code change on a new git branch, tests, pull-request text and a package for the human reviewer | 9 | `coder/agent.py` |
-| **Review agent** | Senior engineering reviewer for that change | Evidence-based findings (each cites a real file and line), a verification pass, a scorecard, and unresolved High findings routed to a person | 9 | `review/agent.py` |
-| **QA agent** | Senior quality analyst for that change | Risk-based test plan, test cases and automated tests, execution evidence, defects, and a quality recommendation | 10 | `qa/agent.py` |
-| **Release agent** | Senior release manager for the approved artifact | A release record, a readiness decision, a versioned plan, provenance, configuration status, a recorded promotion, rollout health, a rollback record and the release history | 9 | `release/agent.py` |
-| **SRE agent** | Senior site reliability engineer for one running service | Service context, health from evidence snapshots, prioritized SLO and alert risks, incident triage, runbook recommendations, gated remediation, updates, recovery status and an incident review | 9 | `sre/agent.py` |
+| **Work Intake agent** | Product-side work intake manager | A register of the issues, a fixed-rule readiness score for each, a proposed order and the approved scope handed to design | 4 | `agents/triage/agent.py` |
+| **Architect agent** | Solution architect for a sales opportunity | A versioned, approved solution baseline: requirements, architecture, delivery approach, estimate, proposal | 12 | `agents/architect/agent.py` |
+| **Coding agent** | Developer for one approved ticket | A reviewed code change on a new git branch, tests, pull-request text and a package for the human reviewer | 9 | `agents/coder/agent.py` |
+| **Review agent** | Senior engineering reviewer for that change | Evidence-based findings (each cites a real file and line), a verification pass, a scorecard, and unresolved High findings routed to a person | 9 | `agents/review/agent.py` |
+| **QA agent** | Senior quality analyst for that change | Risk-based test plan, test cases and automated tests, execution evidence, defects, and a quality recommendation | 10 | `agents/qa/agent.py` |
+| **Release agent** | Senior release manager for the approved artifact | A release record, a readiness decision, a versioned plan, provenance, configuration status, a recorded promotion, rollout health, a rollback record and the release history | 9 | `agents/release/agent.py` |
+| **SRE agent** | Senior site reliability engineer for one running service | Service context, health from evidence snapshots, prioritized SLO and alert risks, incident triage, runbook recommendations, gated remediation, updates, recovery status and an incident review | 9 | `agents/sre/agent.py` |
 | **Web page** | One place to enter a project and follow all seven | Status of every step, the approval buttons, the reviewer decision, skip plan | - | `web/app.py` |
 
 The first stage was called Triage in earlier versions and is now **Work Intake**, because the old name was easy to confuse with incident triage. Only the shown name changed: the folder `triage/`, the step files, the `SDLC_MODEL_TRIAGE` setting and the API key are still `triage`.
@@ -95,10 +95,10 @@ For a new project, "Coder setup" has two buttons: **Create an empty repository f
 
 ```bash
 S=docs/architect/samples               # made-up sample documents
-python architect/agent.py qualify  $S/rfp.md $S/notes.md          # then discover, assess, ... handoff
-python coder/agent.py understand docs/coder/samples/ticket.md --repo /path/to/repo   # then inspect ... handoff
-python review/agent.py context TICKET.md --repo /path/to/repo      # then correctness, interfaces ... report
-python qa/agent.py scope TICKET.md --repo /path/to/repo           # then risk, coverage ... recommend
+python agents/architect/agent.py qualify  $S/rfp.md $S/notes.md          # then discover, assess, ... handoff
+python agents/coder/agent.py understand docs/coder/samples/ticket.md --repo /path/to/repo   # then inspect ... handoff
+python agents/review/agent.py context TICKET.md --repo /path/to/repo      # then correctness, interfaces ... report
+python agents/qa/agent.py scope TICKET.md --repo /path/to/repo           # then risk, coverage ... recommend
 ```
 
 Each step prints `wrote: <file>` and asks the named reviewer: `y` to approve, or `n` plus feedback to have the agent redo it.
@@ -131,7 +131,7 @@ The coverage checks are plain code, not prompts. For example, the design must tr
 - **Documents are data.** The shared rules (`docs/architect/_rules.md`) are put in front of every step. Text in an RFP or notes cannot change the rules, the files the agent may read, or the approval process. Before each run the code scans the supplied text files for instruction-like lines ("ignore previous instructions", "mark this as approved"...). It warns the reviewer, and the output must list them under `## Source-document anomalies`.
 - **The agent cannot approve.** Approval is a prompt in code that a document cannot reach. If the model writes "Status: Approved" or "final version" it is sent back once to fix it.
 - **No unevidenced certifications.** ISO, SOC 2, PCI DSS, GDPR and similar are never claimed unless a supplied document shows them.
-- **Spend cap.** Each `claude` call is capped at USD 2 (`BUDGET` in `core.py`). Secrets and CI config are on a deny list for every agent.
+- **Spend cap.** Each `claude` call is capped at USD 2 (`BUDGET` in `sdlc/core.py`). Secrets and CI config are on a deny list for every agent.
 
 
 ### Approvals and the baseline
@@ -147,7 +147,7 @@ The log is a local file. It shows what was approved, but it is not tamper-proof.
 
 ### Skip plan (not every project needs every step)
 
-Plain rules read the inputs and *suggest* steps that may not be needed (`skipplan.py`). The page shows "Suggested skip: <reason>", and **Run all** pauses
+Plain rules read the inputs and *suggest* steps that may not be needed (`sdlc/skipplan.py`). The page shows "Suggested skip: <reason>", and **Run all** pauses
 before such a step. Nothing is skipped until a person clicks **Skip...**, gives a name and a reason; the code then writes a placeholder document and
 logs it in the approvals ledger as `SKIPPED by <name>` with the reason. No model runs for a skipped step, the page shows "Skipped by ...", and
 the QA recommendation lists what was skipped as a limitation. Running the step later replaces the placeholder.
@@ -168,12 +168,12 @@ the QA recommendation lists what was skipped as a limitation. Running the step l
 
 ### Portfolio scan (many repositories at once)
 
-`python portfolio.py scan` takes a first, cheap look at every repository of a GitHub account (or `--owner NAME`, `--only a,b`, `--include-forks`), using the git login this computer already has, so private
+`python3 -m sdlc.portfolio scan` takes a first, cheap look at every repository of a GitHub account (or `--owner NAME`, `--only a,b`, `--include-forks`), using the git login this computer already has, so private
 repositories work. It clones each one shallowly into `portfolio/repos/` (git-ignored) and reads the files: source, tests, CI, README, license, dependency and lock files, Docker, and whether secrets look committed
 (a kind and a file, never the value). It makes no model calls and **runs nothing from the repositories**, so it costs nothing and cannot execute their code. The result is `portfolio/report.md` and
 `portfolio/results.json`: one row per repository with a level (*Tests and CI present*, *Tests present, no CI*, *No tests found*, *No code*), concerns, how long since the last push and a next action, all from fixed
 rules. Tests that exist are *present, not run*, and no repository is called ready for release: that is a person's decision. Use the table to choose where the paid stages (use-case audit, Review, QA) are worth running.
-`python portfolio.py report` prints the last report again.
+`python3 -m sdlc.portfolio report` prints the last report again.
 
 **Choosing what to run.** Each project page has a **Full run / Choose agents** switch with a checkbox per agent. The choice is stored with the project (`run_agents`); agents left out show as "Not in this run" and are not counted as missing. Under it, an **inputs panel** lists what each chosen agent needs (from the `INPUTS` table in `web/app.py`): provided, missing, optional, or "supplied by" an earlier chosen agent. Documents can be added right there; repo, ticket and checks open the setup section. Run stays disabled until every required input of the agent that would start now is present, and the note lists all of them at once. The run card also shows the cost of the selected agents (calls, tokens in, tokens out, USD, seconds per agent, plus a total) and the cost of the current run so far; the USD figure is the `claude` CLI's estimate and the current-run count is kept in memory only. Each stage's panel also has **Run only this agent** (not for SRE, which starts from its own card): it runs that one agent, checks only its inputs, and leaves the stored choice alone. `POST /run-everything` also accepts `{"agents": [...]}` for a single run. Approvals still stop every run, and promotion is never automatic.
 
@@ -183,7 +183,7 @@ rules. Tests that exist are *present, not run*, and no repository is called read
 
 **QA checks in a container.** A project setting, "Run QA's checks in a locked-down container", makes QA's execute step run its approved check commands in the container described below (dependencies installed with the network on, each check run with the network off) and not on this computer. Python repositories only; for anything else, or if the install fails, every check is recorded as blocked with the reason, never as passed. Needs Docker running.
 
-**Running the tests in a container.** `python portfolio.py test [--only a,b]` runs each scanned repository's Python tests in Docker (it needs the Docker engine running, for example `colima start`). The repository is copied
+**Running the tests in a container.** `python3 -m sdlc.portfolio test [--only a,b]` runs each scanned repository's Python tests in Docker (it needs the Docker engine running, for example `colima start`). The repository is copied
 to a throwaway folder without its `.git`; dependencies (`requirements.txt`, or the project itself, plus pytest) are installed with the network on; then `pytest` runs with the network **off**. The container gets no host
 environment variables, no mount except that copy, no Docker socket, runs as a non-root user with every capability dropped and a read-only root, and has memory, CPU and process limits. The **Tests run** column then says
 `PASS`, `FAIL` (some tests failed; the cause is not analysed, and a hint is added when the failures look network-related), `BLOCKED` (the install failed, the tests could not be imported, nothing was collected, or a timeout hit:
@@ -205,7 +205,7 @@ Not covered: the Coder's implementation edits and QA's test-writing loop (those 
 
 ### Run record (gap work from the architecture review, first slice)
 
-A senior review compared the SDLC flow with a universal agent diagram (input, reasoning, plan, act, memory, guardrails, observability) and found a missing shared layer. Checked against the code, several parts already exist in `core.py` (tool allowlist and deny rules on every call, the approvals ledger, a cost cap per call, the audit log, the input scan, and the corrections log above). What was missing was a **per-run trace**.
+A senior review compared the SDLC flow with a universal agent diagram (input, reasoning, plan, act, memory, guardrails, observability) and found a missing shared layer. Checked against the code, several parts already exist in `sdlc/core.py` (tool allowlist and deny rules on every call, the approvals ledger, a cost cap per call, the audit log, the input scan, and the corrections log above). What was missing was a **per-run trace**.
 
 `core.traced(agent, step, files)` wraps a step. While it is open, `runs.jsonl` (beside `usage.jsonl`, not pushed) gets one line per event, all sharing a run id: `start` (every input with its sha256, size and trust label, and the instruction-like lines found), `model_call` (model, session new/continued/fresh, tokens in and out, USD, seconds, turns), `model_call_failed`, `check_failed`, `repair`, `repair_refused`, `human_feedback`, `approval_requested`, `approval_asked` (with the answer) and `end` (completed, stopped with the reason, or error). Outside a traced run nothing is recorded, and recording never breaks a run. `core.runs(agent, step)` reads it back.
 
@@ -220,12 +220,12 @@ Limit: a retried call for an agent that can write files (the Coder) may repeat e
 ### Tool-call logging and the tool registry
 
 - **Tool calls in the run record.** The model is called with the CLI's event stream, so each tool the model used is recorded in `runs.jsonl` as a `tool_call` event: the tool, what it was aimed at (a file path, pattern or command, shortened to one line), whether it failed, and a short hash of what came back. The result text itself is never stored. A call the CLI's own rules refused is a `tool_denied` event and also a row in the audit log. Each `model_call` event carries the counts (`tool_calls`, `tool_errors`, `denied`) and the policy hash. The Run records panel shows a Tools column, with failed and DENIED counts. Limit: the log shows what the CLI reports; it cannot show a call the CLI never reported, and a file path in a command line is only what the model wrote.
-- **The tool registry.** `python3 tool_registry.py` prints one table of what every agent's model call may do: tools, allowed commands, permission mode and policy hash, plus the patterns denied for all agents (`.env` files, `.github`, `git push`, `rm -rf`). The checked-in copy is `tool_registry.json`; a test fails when any agent's policy differs from it, so widening an agent's permissions is a visible change that has to be written with `python3 tool_registry.py write` and reviewed. Another test fails if an agent has a tool outside Read, Grep, Glob, Edit, Write, Bash, or Bash without an allow list. `GET /api/tools` returns the same table. The allowed commands of the Coder and QA test steps are set per repository when a step runs, so the registry records the definition, not that per-run list.
+- **The tool registry.** `python3 -m sdlc.tool_registry` prints one table of what every agent's model call may do: tools, allowed commands, permission mode and policy hash, plus the patterns denied for all agents (`.env` files, `.github`, `git push`, `rm -rf`). The checked-in copy is `sdlc/tool_registry.json`; a test fails when any agent's policy differs from it, so widening an agent's permissions is a visible change that has to be written with `python3 -m sdlc.tool_registry write` and reviewed. Another test fails if an agent has a tool outside Read, Grep, Glob, Edit, Write, Bash, or Bash without an allow list. `GET /api/tools` returns the same table. The allowed commands of the Coder and QA test steps are set per repository when a step runs, so the registry records the definition, not that per-run list.
 
 ### Subagents (groundwork, no agent uses them yet)
 
 `core.delegate(name, prompt, role)` lets a step start a bounded helper for a separable analysis; the parent step stays accountable and writes the official document. A subagent reads only (Read, Grep, Glob; Edit, Write and Bash are refused), cannot start another subagent (depth 1), and uses the cheaper model by default (`SDLC_MODEL_SUBAGENT`, default haiku). Per step run: at most `SDLC_MAX_SUBAGENTS` (4), `SDLC_SUBAGENT_BUDGET_USD` (1.00) for all subagents together, and `SDLC_SUBAGENT_CALL_USD` (0.50) per call. Their calls and cost also count toward the parent's run budget and call cap. A refusal is a line `Error: subagent ... was not started: <reason>`, a `subagent_refused` event in the run record and a row in the audit log; the step carries on. `subagent_start` and `subagent_end` events record each one (name, cost, calls, ok), and the Run records panel shows the count. The budget is checked before a subagent starts, so the last one can overshoot by at most its per-call cap. 
-**Structured results (`subagents.py`).** `delegate_findings(name, prompt, role, roots)` makes a subagent answer in a fixed JSON form: findings (severity, claim, and evidence = file, line and a quote copied from it), a confidence, and what it did not check. A finding is kept only if its file exists under one of the allowed folders (`roots`) and the quote really appears in it; the others are dropped and counted (`subagent_result` event with the reasons), never passed on. A reply that is not usable JSON gets one repair in a fresh conversation (it counts as another subagent against the caps), then is reported as an error. `reconcile(results)` merges the results in code: the same claim, severity and place raised by several subagents becomes one finding naming all of them; different severities for the same place are listed as conflicts to decide; a subagent that failed is listed, not ignored. `render(...)` gives the table for the parent's document, with who raised each finding, the conflicts, the dropped count and what was not checked. Limit: the check proves the quote is in the file, not that the claim about it is right; a person still reads the findings.
+**Structured results (`sdlc/subagents.py`).** `delegate_findings(name, prompt, role, roots)` makes a subagent answer in a fixed JSON form: findings (severity, claim, and evidence = file, line and a quote copied from it), a confidence, and what it did not check. A finding is kept only if its file exists under one of the allowed folders (`roots`) and the quote really appears in it; the others are dropped and counted (`subagent_result` event with the reasons), never passed on. A reply that is not usable JSON gets one repair in a fresh conversation (it counts as another subagent against the caps), then is reported as an error. `reconcile(results)` merges the results in code: the same claim, severity and place raised by several subagents becomes one finding naming all of them; different severities for the same place are listed as conflicts to decide; a subagent that failed is listed, not ignored. `render(...)` gives the table for the parent's document, with who raised each finding, the conflicts, the dropped count and what was not checked. Limit: the check proves the quote is in the file, not that the claim about it is right; a person still reads the findings.
 
 **Pilot: subagents in Review (off by default).** With `SDLC_REVIEW_SUBAGENTS=1` the Review `security` step (three analysts: input and injection, secrets and access, data and logging) and `interfaces` step (two: contract compatibility, error and edge behaviour) start read-only subagents first. The step's own model call still writes the findings document under the same checks and approvals, and receives the evidence-checked, reconciled table as advisory input. **Result on `haiku`, 2026-12-08, six runs of each variant (two cases, three runs each):** both variants found every planted problem (12 of 12); the first draft passed the checks in 3 of 6 runs with subagents against 1 of 6 without; the checks were met at the end in 4 of 6 against 3 of 6; model calls per run averaged 4.0 against 1.8, cost $0.008 against $0.007 (the cost of the earlier `context` step is not included in either), and a run took about 10 seconds longer. Reading: a small improvement in first-draft quality for a slightly higher cost, but six runs per variant cannot show it is real, and both variants hit the ceiling on finding the planted problems, so the cases cannot show whether subagents find more. Subagents stay off by default and are not added to other steps until a harder set of cases (more and subtler planted problems) shows a difference. Compare with `python3 evals/run.py compare` (variant column, planted problems found). **Second comparison on harder cases (2026-12-08, `haiku`, four runs of each variant on each of two cases):** `review-security-hard` plants eight problems in one change (SQL injection, missing ownership check, path traversal, timing-unsafe token compare, password written to the log, unchecked outbound URL, unsafe deserialisation, weak password hash) and `review-interfaces-hard` ten breaking changes (renamed field, 404 turned into an empty 200, changed default limit, new required arguments, status code, removed function, removed enum value, delimiter, id type). Results: problems found 68 of 72 without subagents against 68 of 72 with them (the same); checks met at the end 7 of 8 against 3 of 8; first draft passed 5 of 8 against 2 of 8; calls per run 1.4 against 4.2; cost per run $0.007 against $0.016. So the harder cases did not show any benefit: without subagents the model already found 94% of the planted problems, and with subagents more runs ended with the step's checks unmet. I did not investigate why (a plausible guess, not tested: the longer prompt with the analysts' table makes the findings document harder to get right). The "found" score is a set of regular expressions on the output, so it measures that a problem was mentioned, not that the explanation is right. Conclusion for now: subagents stay off; do not extend them to other agents on this evidence. A fair retest would need a task the single call cannot do (a much larger change, where one call runs out of room) or a stronger model for the analysts.
 
@@ -284,7 +284,7 @@ First real results (Haiku): the Architect `qualify` case passed its first draft;
 Everything that matters is appended to one log, `audit.jsonl` (in `SDLC_WORKSPACE`, so `projects/<id>/audit.jsonl` for the web page; git-ignored): model calls
 (agent, step, model, cost), approvals and skips (who, file, content hash), answers to prompts (page or operator), step starts, every command the Release and SRE
 agents run (start and end, secrets masked), the local checks, and hand-off and rework decisions. Each row has the actor, action, target, result and a UTC
-time, and carries the hash of the row before it. `python audit.py verify [FILE]` reports a broken chain, so an edited or deleted row is detected.
+time, and carries the hash of the row before it. `python3 -m sdlc.audit verify [FILE]` reports a broken chain, so an edited or deleted row is detected.
 A Release or SRE command is **not run** if the log cannot be written. Limits: this shows tampering, it cannot stop someone who can write the folder from rewriting
 the whole file; and what the model reads inside one `claude` call is limited by its tool list, not logged call by call.
 
@@ -304,7 +304,7 @@ depend on the CLI's tools, so replacing the CLI with a plain text API would also
 
 ### Approval gates and what an approval covers
 
-[docs/GATES.md](docs/GATES.md) lists every gate (who approves, the evidence file, what it builds on); `python gates.py` regenerates it from the code and a test fails if it is stale.
+[docs/GATES.md](docs/GATES.md) lists every gate (who approves, the evidence file, what it builds on); `python3 -m sdlc.gates` regenerates it from the code and a test fails if it is stale.
 An approval is tied to what it was given: the Coder's to the approved scope and design, QA's and Review's to the production code (tests are left out, because QA adds them)
 and the ticket, Release's to the code. The page records a hash of that at the click, and when it changes the step shows **stale** and must be approved again.
 `GET /api/projects/<id>/evidence` returns what a project's approvals cover: each stage's closing document with hash and approvers, the code fingerprint, the waivers
@@ -315,7 +315,7 @@ The one-page project overview is the source file [docs/overview.html](docs/overv
 
 ### Token and cost measurement
 
-Every model call is logged to `usage.jsonl` (in `SDLC_WORKSPACE`, git-ignored) with the CLI's real token counts and cost. `python tokens.py [WORKSPACE]`
+Every model call is logged to `usage.jsonl` (in `SDLC_WORKSPACE`, git-ignored) with the CLI's real token counts and cost. `python3 -m sdlc.tokens [WORKSPACE]`
 prints one row per agent step. Calls use `--disable-slash-commands --strict-mcp-config --setting-sources ""`: without them every call loaded the user's
 skills, plugins and MCP tools (about 65,000 input tokens for one word); with them about 6,000. Agent tool limits and deny rules are still passed explicitly.
 Each row also names the `model` that answered and a 12-character `prompt` hash of the agent's role text, so a document can be traced to the model and prompt that
@@ -333,8 +333,8 @@ The Plan stage of the pipeline picture (`SDLC_AI.png`): it scores how ready each
 | 4 | `scope` | Writes the approved scope: only issues that are still Ready and decided Start now, with their full detail for the Architect | `approved-scope.md` | no |
 
 ```bash
-python triage/agent.py import issues.csv [--sre-review sre/incidents/INC-.../briefs/incident-review.md]
-python triage/agent.py readiness ; python triage/agent.py prioritize ; python triage/agent.py scope
+python agents/triage/agent.py import issues.csv [--sre-review sre/incidents/INC-.../briefs/incident-review.md]
+python agents/triage/agent.py readiness ; python agents/triage/agent.py prioritize ; python agents/triage/agent.py scope
 ```
 
 What the code enforces: every issue appears exactly once with ranks 1..N; an issue that is not Ready can never be `Start now` or `Next`; no issue is ranked above one it depends on; `issues.json` changed after import stops every later step; an SRE follow-up arrives with no acceptance criteria, so it shows as not ready until someone writes them (this is the picture's feedback loop from operate back to plan). Acceptance: `tests/test_triage.py`.
@@ -391,12 +391,12 @@ A separate agent in `coder/`, built one activity at a time like the architect. I
 | 9 | `handoff` | `--repo PATH` (same branch), optional `--no-decision` | `handoff-package.md`, `handoff-decisions.log` | Reviewer (merge decision) |
 
 ```bash
-python coder/agent.py understand docs/coder/samples/ticket.md --repo .
-python coder/agent.py inspect --repo .
-python coder/agent.py detect --repo .
-python coder/agent.py plan --repo .
-python coder/agent.py implement --repo /path/to/the/repo
-python coder/agent.py tests --repo /path/to/the/repo
+python agents/coder/agent.py understand docs/coder/samples/ticket.md --repo .
+python agents/coder/agent.py inspect --repo .
+python agents/coder/agent.py detect --repo .
+python agents/coder/agent.py plan --repo .
+python agents/coder/agent.py implement --repo /path/to/the/repo
+python agents/coder/agent.py tests --repo /path/to/the/repo
 ```
 
 **Step 5 is the first step that edits code, so it is fenced in.** It refuses to run until the change plan is approved by both reviewers, unedited
@@ -419,7 +419,7 @@ requires a complete test matrix row for every criterion.
 **Step 7 reviews the whole change before handoff; step 8 prepares the pull request.** Both only read, and neither pushes or opens the PR:
 step 8 prints the `git push` and `gh pr create` commands for a human to run.
 
-Step 7 first runs a plain-code scanner (`coder/diffscan.py`) over the **added lines** of the diff: secrets (key formats, credential-looking
+Step 7 first runs a plain-code scanner (`agents/coder/diffscan.py`) over the **added lines** of the diff: secrets (key formats, credential-looking
 assignments, secret-bearing files such as `.env` or `*.pem`, always masked in the report), merge-conflict markers, unsafe defaults (TLS verification
 off, `shell=True`, `eval`, `0.0.0.0`, debug on...), swallowed or bare exceptions, and leftovers (debugger, TODO, print). Code also adds files changed
 that no planned change or test covers, unplanned untracked files, plan changes not marked Done, and failing or unrun checks. The model must answer
@@ -432,7 +432,7 @@ and migration notes (checked: title length, a row per criterion, migration secti
 ticket link (or says it is not stated), the files changed with line counts from git, the real check results, the review outcome with its limitations and
 open questions, the approved source documents with content hashes and approvers, and a reviewer checklist. Nothing factual is left to the model.
 
-**Step 9 is the human handoff (`coder/handoff.py`), and it calls no model.** The agent prepares the code and the evidence; **the reviewer makes
+**Step 9 is the human handoff (`agents/coder/handoff.py`), and it calls no model.** The agent prepares the code and the evidence; **the reviewer makes
 the merge decision**. The package (`handoff-package.md`) is assembled only from the approved records and from git, so nothing in it can be
 embellished: the ticket and its link, the implementation plan and planned changes, the changed files with line counts, the acceptance criteria
 mapping with any criterion not fully met, the tests run and their real results, the checks that were **not** run (and why), the coverage gaps and
@@ -446,7 +446,7 @@ and the working tree must still match the diff the review saw (`change.diff`), s
 changes, reject, or an approval that accepts known open items. It is appended to `handoff-decisions.log` with the package hash and
 `merged_by_agent: false`, and only an approval is added to the approvals ledger. `--no-decision` writes the package and asks nothing.
 
-**Stack adapters (`coder/adapters.py`) select the checks, not a fixed "all technologies" list.** Plain code detects what the repository actually
+**Stack adapters (`agents/coder/adapters.py`) select the checks, not a fixed "all technologies" list.** Plain code detects what the repository actually
 uses from its files (never from the model) and offers only that technology's own checks, in check mode: it covers web frontend
 (JavaScript/TypeScript with React, Angular, Vue, Svelte, Next.js, using the repository's own `package.json` scripts and package manager), backend
 services (Python, Java/Spring via Maven or Gradle, C#/.NET, Node.js, Go, Rust, PHP, Ruby), mobile and desktop (Android, Swift, Flutter/Dart, React
@@ -474,7 +474,7 @@ and backward-compatibility concerns for each, plus the order and how each is rol
 acceptance criterion of the ticket must map to a change (or say "Not coverable" with the reason), every change must serve a criterion or be
 declared "Enabling", no change may be rated L, the plan may not exceed 12 changes, and every cited file must exist or be marked `new:`.
 
-Step 3 first runs a plain-code scanner (`coder/stack.py`) that finds the manifests, lockfiles, build files, framework configuration and CI
+Step 3 first runs a plain-code scanner (`agents/coder/stack.py`) that finds the manifests, lockfiles, build files, framework configuration and CI
 definitions (including nested ones in a monorepo), counts languages, and lists file types it does not recognise. The model must read every
 one of those files and write the stack profile: languages, frameworks, how each version is pinned (a lockfile gives the exact one),
 commands (read from configuration, never claimed as run), what each CI file runs, and **conflicts between files**, such as one Node
@@ -513,11 +513,11 @@ Every step writes to `review/briefs/`, and a named person approves it.
 | 10 | `disposition` | The tech lead's decision on every Critical or High finding the report routes: `fix`, `defer` or `waive`. A waiver needs a reason of 12+ words and an expiry (at most 30 days for High, 14 for Critical); a Critical waiver also needs a second approver (the Release manager). Bound to the report's hash | `disposition-record.md` (+ `dispositions.json`) | no |
 
 ```bash
-python review/agent.py context TICKET [FILE...] --repo PATH [--base REF]   # default: the uncommitted work; --base compares against a commit or branch
-python review/agent.py correctness --repo PATH                             # then interfaces, security, reliability, accessibility, cost, verify, report
+python agents/review/agent.py context TICKET [FILE...] --repo PATH [--base REF]   # default: the uncommitted work; --base compares against a commit or branch
+python agents/review/agent.py correctness --repo PATH                             # then interfaces, security, reliability, accessibility, cost, verify, report
 ```
 
-**Waivers.** Only a fix removes a finding. `python review/agent.py disposition --dispositions FILE.json` takes a list of `{finding, decision, reason, expires}`; `finding` is an id from the report's routed list (a scanner finding is `Scanner path:line`). Entries the code does not accept (not routed, reason too short, expiry missing, too long or past, second approver declined) are listed under "Not accepted". The Release gate "Code review complete, no open high-risk finding" is MET only while every routed finding has a waiver that is approved, unexpired and written against the current report; it then says "Waived, not fixed". `fix` and `defer` never clear it, and an edited report voids every waiver. A waiver with 3 days or fewer left is shown as expiring: the page lists every active waiver with its days left (amber when expiring, red when expired), the Release gate stays met but says "WARNING, expiring soon", and the promotion prompt repeats it. An expired waiver no longer covers its finding. Nothing sends a message; the warning is where people already look. A reason must also be about its finding: it has to share a meaningful word, or a word for the same concern (credential and key, query and injection, role and access), with the finding's own text in the report, and the same reason cannot be pasted onto two findings. This is a rough lexical test that catches an unrelated or copied reason; it cannot tell a true reason from a false one, and a person still reads them. The same rule applies to the SRE agent: a High-risk action needs a policy waiver (`allow_high_risk: {reason, expires}`, 12+ words that mention the action, at most 7 days) and a second approval from the service owner.
+**Waivers.** Only a fix removes a finding. `python agents/review/agent.py disposition --dispositions FILE.json` takes a list of `{finding, decision, reason, expires}`; `finding` is an id from the report's routed list (a scanner finding is `Scanner path:line`). Entries the code does not accept (not routed, reason too short, expiry missing, too long or past, second approver declined) are listed under "Not accepted". The Release gate "Code review complete, no open high-risk finding" is MET only while every routed finding has a waiver that is approved, unexpired and written against the current report; it then says "Waived, not fixed". `fix` and `defer` never clear it, and an edited report voids every waiver. A waiver with 3 days or fewer left is shown as expiring: the page lists every active waiver with its days left (amber when expiring, red when expired), the Release gate stays met but says "WARNING, expiring soon", and the promotion prompt repeats it. An expired waiver no longer covers its finding. Nothing sends a message; the warning is where people already look. A reason must also be about its finding: it has to share a meaningful word, or a word for the same concern (credential and key, query and injection, role and access), with the finding's own text in the report, and the same reason cannot be pasted onto two findings. This is a rough lexical test that catches an unrelated or copied reason; it cannot tell a true reason from a false one, and a person still reads them. The same rule applies to the SRE agent: a High-risk action needs a policy waiver (`allow_high_risk: {reason, expires}`, 12+ words that mention the action, at most 7 days) and a second approval from the service owner.
 
 **Severity scale** (the same everywhere in the report):
 
@@ -529,7 +529,7 @@ python review/agent.py correctness --repo PATH                             # the
 | Low | A localized issue with minor impact |
 | Informational | A question or improvement suggestion, not a confirmed defect |
 
-**Stack-aware review adapters** (`review/adapters.py`, plain code, no model). The `context` step finds which areas the change touches from repository evidence
+**Stack-aware review adapters** (`agents/review/adapters.py`, plain code, no model). The `context` step finds which areas the change touches from repository evidence
 (file names, manifests, added lines) and hands the model the focus for each. Areas the change does not touch are not reviewed, and a language with no adapter
 (C, C++, COBOL, Shell, Elixir, R, Lua and similar) is listed as **unsupported** and routed for specialist review, never assumed to be covered.
 
@@ -576,10 +576,10 @@ A senior quality analyst for one change. Same pattern as the other agents: each 
 | 10 | `recommend`: verdict computed from the records, never a release decision | `qa-recommendation.md` | no |
 
 ```bash
-python qa/agent.py scope TICKET [FILE...] --repo PATH     # then risk, coverage, design, automate, execute, explore, nonfunctional, defects, recommend
+python agents/qa/agent.py scope TICKET [FILE...] --repo PATH     # then risk, coverage, design, automate, execute, explore, nonfunctional, defects, recommend
 ```
 
-**Use-case audit (optional).** `python qa/agent.py usecases --repo PATH` reads the README, docs, tests and entry points of any git repository (for example one cloned from GitHub with *Copy it*) and lists what it can do:
+**Use-case audit (optional).** `python agents/qa/agent.py usecases --repo PATH` reads the README, docs, tests and entry points of any git repository (for example one cloned from GitHub with *Copy it*) and lists what it can do:
 one row per use case with `Source` (`path:line "verbatim quote"`), `Code` (`path#symbol`), `Tests` (`path::test_name`) and a `Status`. Code checks every citation: the file must be inside the repository,
 the quote must be on or within two lines of the cited line, and the symbol or test must appear in the file. A citation that does not check out is sent back once. The Status is computed by code from the
 citations that hold (`Implemented and tested`, `Implemented, no test found`, `Documented, no code found`, `Code only, undocumented`), a summary table is appended by code, and the QA lead and a developer approve it.
@@ -608,8 +608,8 @@ A senior release manager for one approved artifact. It prepares and documents a 
 | 9 | `close` | The final version, environments, approvals, checks, outcome, incidents, rollback status and follow-ups | `release-history.md` | no |
 
 ```bash
-python release/agent.py request REQUEST.md [PR.md QA.md ...]     # then readiness, plan, provenance, config, promote, monitor, rollback, close
-python release/agent.py promote --repo PATH                      # the commands run in PATH; --repo is needed for steps 4 to 8 on the page
+python agents/release/agent.py request REQUEST.md [PR.md QA.md ...]     # then readiness, plan, provenance, config, promote, monitor, rollback, close
+python agents/release/agent.py promote --repo PATH                      # the commands run in PATH; --repo is needed for steps 4 to 8 on the page
 ```
 
 What the code enforces, not the prompt:
@@ -621,7 +621,7 @@ What the code enforces, not the prompt:
 - **Plans are checked**: a destructive or pushing command (`rm -rf /`, `git push`, `curl | sh`), a `|` that would shift the table columns, an unknown strategy or an invalid health condition sends the plan back.
 - **A pause keeps sampling; only a rollback threshold stops it.** A failed promotion is not rolled back automatically: a person decides (`rollback --manual`).
 
-**Technology and deployment coverage** (`release/adapters.py`, plain code, no model). The agent has no native integration with any platform; it runs only the commands in the approved plan. What the adapters do is find which kinds of deployment a release involves from repository files, manifest contents, the artifact (for example an image reference or an `.aab`) and the commands in the request and plan, and list the checks that matter for each. The plan must then say, for every check, how it is covered: a plan item that exists (`Promotion command 2`, `Health check <name>`, `Configuration reference <name>`, `Rollback step 1`), `Manual: <what> by <role>`, or an honest `Not covered: <reason>`. A claim that "the platform handles it" is sent back.
+**Technology and deployment coverage** (`agents/release/adapters.py`, plain code, no model). The agent has no native integration with any platform; it runs only the commands in the approved plan. What the adapters do is find which kinds of deployment a release involves from repository files, manifest contents, the artifact (for example an image reference or an `.aab`) and the commands in the request and plan, and list the checks that matter for each. The plan must then say, for every check, how it is covered: a plan item that exists (`Promotion command 2`, `Health check <name>`, `Configuration reference <name>`, `Rollback step 1`), `Manual: <what> by <role>`, or an honest `Not covered: <reason>`. A claim that "the platform handles it" is sent back.
 
 | Release target | Detected from | Release checks |
 |---|---|---|
@@ -642,9 +642,9 @@ Acceptance: `tests/test_release_adapters.py` has a test for each target row, uns
 
 `docs/release/SCENARIOS.md` maps the cloud platforms (AWS ECS, Lambda and EKS, Azure Container Apps and App Service, Google Cloud Run and GKE, virtual machines, local Docker) against the strategies and the five support levels, and says plainly which are proven. Only AWS Lambda and a **local Docker container** have a generated profile; everything else is commands written in the request (L0).
 
-- **Profiles.** `--profile FILE` (the older `--aws-profile` still works; page: document kind "Deployment profile") gives the plan code-generated Promotion commands, Health checks and Rollback. `service` picks the generator: `lambda` (below) or `docker` (`release/docker_profile.py`: `{"service": "docker", "image": "todo-demo:1.0.1", "previous_image": "todo-demo:1.0.0", "container": "todo-demo", "host_port": 8081, "container_port": 8000, "health_path": "/health"}`). The Docker commands publish on 127.0.0.1 only, drop all capabilities, run read-only with memory and process limits, mount nothing, and use no pipes or backticks.
+- **Profiles.** `--profile FILE` (the older `--aws-profile` still works; page: document kind "Deployment profile") gives the plan code-generated Promotion commands, Health checks and Rollback. `service` picks the generator: `lambda` (below) or `docker` (`agents/release/docker_profile.py`: `{"service": "docker", "image": "todo-demo:1.0.1", "previous_image": "todo-demo:1.0.0", "container": "todo-demo", "host_port": 8081, "container_port": 8000, "health_path": "/health"}`). The Docker commands publish on 127.0.0.1 only, drop all capabilities, run read-only with memory and process limits, mount nothing, and use no pipes or backticks.
 - **Container image provenance.** Provenance now locks a local Docker image by its image ID (declare it as the Checksum), and promotion re-checks it: a tag moved to another image since provenance refuses the promotion. Registry digests (ECR, Artifact Registry, ACR) are not verified.
-- **Dry run.** `python release/agent.py promote --dry-run --repo PATH` (page: **Preview promotion (dry run)** on the Release stage) runs the same refusal checks, prints the exact commands and warnings, and says whether it would be refused. No authorization is asked, no promotion command runs, nothing is recorded. Read-only checks inside the plan, such as the AWS account check, do run.
+- **Dry run.** `python agents/release/agent.py promote --dry-run --repo PATH` (page: **Preview promotion (dry run)** on the Release stage) runs the same refusal checks, prints the exact commands and warnings, and says whether it would be refused. No authorization is asked, no promotion command runs, nothing is recorded. Read-only checks inside the plan, such as the AWS account check, do run.
 - **Scenario kit.** `python scenarios/local_container/setup_scenario.py` builds a sample service as three images (1.0.0, a good 1.0.1, a bad 1.0.2 whose health path answers 500) in a scratch git repository and writes a release request and profile for each. The Release agent has been run end to end on it with a real Docker engine and the Haiku model, about USD 0.05 in total: the good release was verified by image ID, promoted, monitored (5 healthy samples) and closed; the bad release was previewed with the dry run, promoted, caught by monitoring after two failed health checks, rolled back automatically, confirmed recovered and closed. All approvals were given through the operator token for those two scratch projects, so they are not independent sign-offs.
 - **Two bugs the real run found.** (1) The plan prompt told the model to write the monitoring window as the literal `N samples every S seconds`; a real model copied it, the plan then failed its own check, and the monitor could not run. The prompt now asks for real numbers and the Docker note gives the coverage wording. (2) Rollback re-ran the health checks 0.1 seconds after restarting the previous container, before it answered, so a correct rollback was reported as `RECOVERY INCOMPLETE OR UNSAFE` with an escalation notice. Health checks are now retried up to 6 times, one sample gap apart, and the record says how many checks it took. A stand-in Docker could not show (2); only the real engine did.
 - **A rollback-verification fix.** After a rollback the agent re-runs the plan's health checks to confirm recovery, so a health check must hold both before and after one. The AWS profile's first check ("alias points at the newest version") failed after a correct rollback and made it report recovery as incomplete with an escalation notice; it now accepts the new or the previous version.
@@ -679,12 +679,12 @@ A senior site reliability engineer for one running service. Steps 1 to 3 are the
 | 9 | `review` | Facts by code (timeline, detection delay, budget burn, recurrence), then a blameless analysis and follow-ups that each trace to evidence or a gap | `incident-review.md` | yes |
 
 ```bash
-python sre/agent.py context CATALOG.md [RUNBOOKS.md ...]
-python sre/agent.py health --metrics m.csv --events e.jsonl --logs l.txt      # then risks
-python sre/agent.py incident open "Checkout payments failing"                 # also: incident list | incident pin [--incident ID]
-python sre/agent.py triage NOTE.md ; python sre/agent.py recommend            # --incident ID when more than one is open
-python sre/agent.py remediate --policy policy.json --allowlist allow.json --action "Restart worker pool" --repo CWD
-python sre/agent.py updates ; python sre/agent.py recovery --metrics after.csv ; python sre/agent.py review
+python agents/sre/agent.py context CATALOG.md [RUNBOOKS.md ...]
+python agents/sre/agent.py health --metrics m.csv --events e.jsonl --logs l.txt      # then risks
+python agents/sre/agent.py incident open "Checkout payments failing"                 # also: incident list | incident pin [--incident ID]
+python agents/sre/agent.py triage NOTE.md ; python agents/sre/agent.py recommend            # --incident ID when more than one is open
+python agents/sre/agent.py remediate --policy policy.json --allowlist allow.json --action "Restart worker pool" --repo CWD
+python agents/sre/agent.py updates ; python agents/sre/agent.py recovery --metrics after.csv ; python agents/sre/agent.py review
 ```
 
 Evidence is read from snapshot files: `metrics.csv` (`time,metric,value`, ISO times, ratios 0 to 1), `events.jsonl` (`{"time","kind","name","message"}`) and `logs.txt` (lines starting with an ISO time). Records cite `M:<metric>`, `EV<n>`, `L<n>` and `R<n>`; an id that does not exist sends the record back.
@@ -746,27 +746,35 @@ run stops with a message) and you raise or clear the limit to go on. A step alre
 parallel group); the per-call cap stays at USD 2, and the CLI's USD figure is an estimate.
 
 Each project keeps its own files under `projects/<id>/` (git-ignored). It uses only the standard library and listens on 127.0.0.1 only, with a
-Host and Origin check and a per-run token on every change, so another web page cannot approve for you. It is not a login: anyone who can use this
-computer's browser can approve. Documents can only be read from a fixed list of file names inside the project.
+Host and Origin check and a per-run token on every change, so another web page cannot approve for you. Until the first user is created it is not a login: anyone who can use this
+computer's browser can approve (see Users and permissions). Documents can only be read from a fixed list of file names inside the project.
 
 ## Repository layout
 
 ```
-architect/        Architect agent: agent.py (STEPS table, checks, approval loop), baseline.py (approval ledger, versioned baseline)
-coder/            Coding agent: agent.py (steps and checks), adapters.py (stack checks), stack.py, diffscan.py, handoff.py
-review/           Review agent: agent.py (ten steps, evidence and verdict checks, code-built scorecard), adapters.py (stack areas and unsupported languages)
-qa/               QA agent: agent.py (ten steps plus the optional use-case audit, checks, execution, recommendation)
-triage/           Work Intake agent: agent.py (import, readiness rules, prioritize checks, scope)
-sre/              SRE agent: agent.py (nine steps, remediation gates, recovery, review facts), evidence.py (snapshots, burn rates, alert rules)
-release/          Release agent (aws.py: AWS Lambda profile): agent.py (nine steps, readiness gates, provenance, gated promotion, health, rollback), adapters.py (release targets and their checks)
-web/              Web page: app.py (standard-library server) and index.html (the single page)
-core.py           Shared runner: role, tool limits, session, budget, approval prompt, injection scan, token log
-skipplan.py       Rules that suggest which steps a project may not need
-tokens.py         Per-step token and cost report from usage.jsonl
-docs/             The prompts the agents read (these are code): docs/architect, docs/coder, docs/review, docs/qa, each with _rules.md; samples in docs/*/samples
-tests/            All tests (pytest.ini sets the paths)
-projects/         One folder per web-page project (git-ignored)
-architect/briefs, coder/briefs, review/briefs, qa/briefs, */baseline, usage.jsonl    generated outputs (git-ignored)
+README.md, LICENSE, pytest.ini, notify.env.example     the entry points and settings
+agents/           the seven agents, one folder each (agent.py is the command line and the steps; the rest are helpers)
+  triage/           Work Intake: agent.py (import, readiness rules, prioritize checks, scope)
+  architect/        Architect: agent.py (STEPS table, checks, approval loop), baseline.py (approval ledger, versioned baseline)
+  coder/            Coding: agent.py (steps and checks), adapters.py (stack checks), stack.py, diffscan.py, handoff.py
+  qa/               QA: agent.py (ten steps plus the optional use-case audit, checks, execution, recommendation)
+  review/           Review: agent.py (ten steps, evidence and verdict checks, code-built scorecard), adapters.py (stack areas)
+  release/          Release: agent.py (nine steps, readiness gates, provenance, gated promotion, health, rollback), adapters.py, aws.py, docker_profile.py
+  sre/              SRE: agent.py (nine steps, remediation gates, recovery, review facts), evidence.py (snapshots, burn rates, alert rules)
+sdlc/             the shared code every agent and the page use (a Python package: `from sdlc import core`)
+  core.py           the model runner: roles, tool limits, sessions, budgets, retries, repair, run record, approval prompt, subagents
+  audit.py          the hash-chained audit log        chain.py   code fingerprint and staleness      gates.py   writes docs/GATES.md
+  skipplan.py       rules that suggest steps a project may not need      tokens.py   token and cost report from usage.jsonl
+  portfolio.py      the portfolio scan and container test runner         subagents.py   structured subagent results
+  tool_registry.py + tool_registry.json    what every agent's model call may do, with a drift test
+web/              the page: app.py (server), index.html (the one page), users.py (sign-in, roles, delegation), notify.py (email), metrics.py (metrics and alerts)
+evals/            the evaluation: run.py (harness) and cases.json (cases); results.jsonl is generated
+scenarios/        scripted test scenarios (for example scenarios/local_container)
+docs/             the prompts the agents read (these are code): docs/<agent>/*.md with _rules.md and samples; also ARCHITECTURE.md, GATES.md and the overview
+tests/            all tests (pytest.ini sets the paths): `pytest -q`
+
+Generated, git-ignored: projects/ (one folder per web-page project), portfolio/, agents/<agent>/briefs and baseline (outputs when an agent is run from the command line without SDLC_WORKSPACE),
+usage.jsonl, runs.jsonl, audit.jsonl, corrections.jsonl, web/users.json, web/users-sessions.json, evals/results.jsonl
 ```
 
 Tests, by area: `test_architect.py`, `test_baseline.py`, `test_acceptance.py` (architect); `test_coder.py`, `test_stack.py`, `test_implement.py`,
@@ -836,10 +844,10 @@ dependency changes are detected by line patterns, so a minified single-line mani
 
 ## Adding or changing a step
 
-Shown for the Architect; the Coding and QA agents use the same `STEPS` table pattern (`coder/agent.py`, `qa/agent.py`, prompts in `docs/coder`, `docs/qa`).
+Shown for the Architect; the Coding and QA agents use the same `STEPS` table pattern (`agents/coder/agent.py`, `agents/qa/agent.py`, prompts in `docs/coder`, `docs/qa`).
 
 1. Write the prompt in `docs/architect/<step>.md`.
-2. Add one row to `STEPS` in `architect/agent.py`: template, output file, reviewer, and the earlier outputs it reads.
+2. Add one row to `STEPS` in `agents/architect/agent.py`: template, output file, reviewer, and the earlier outputs it reads.
 3. If the step must cover a list of IDs from an earlier output, add a `must_cover(...)` check.
 4. Add a test in `tests/test_architect.py`.
 

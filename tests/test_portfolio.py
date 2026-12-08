@@ -210,7 +210,7 @@ def test_a_failed_install_or_an_unsupported_stack_blocks_every_check_with_a_reas
 
 
 def test_the_qa_agent_uses_the_container_only_when_asked(tmp_path, monkeypatch):
-    from qa import agent as Q
+    from agents.qa import agent as Q
     monkeypatch.setattr(P, "container_checks", lambda repo, cmds: [dict(cmd=c, rc=1, secs=0, tail="boom", env="") for c in cmds])
     monkeypatch.setenv("SDLC_QA_CONTAINER", "1")
     out = Q.run_recorded(tmp_path, ["x"])
