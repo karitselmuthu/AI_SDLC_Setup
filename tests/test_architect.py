@@ -608,3 +608,40 @@ def test_design_template_asks_for_the_infrastructure_view():
     text = (agent.PROMPTS / "design.md").read_text()
     for needed in ("## Infrastructure view", "flowchart LR", "N1", "components served", "Do not invent quantities"):
         assert needed in text, needed
+
+
+GOOD_COST = GOOD_INFRA.replace("## Resilience", """## Infrastructure cost estimate
+| ID | resource | monthly low | monthly high |
+|---|---|---|---|
+| N1 | web tier | 20 | 30 |
+| N2 | database | Not priced: platform not chosen | |
+
+## Resilience""")
+
+
+def test_cost_gaps_accepts_a_row_for_every_resource(tmp_path):
+    assert agent.cost_gaps(tmp_path, GOOD_COST) == ""
+
+
+def test_cost_gaps_names_a_missing_section_or_row(tmp_path):
+    assert "section is missing" in agent.cost_gaps(tmp_path, GOOD_INFRA)
+    msg = agent.cost_gaps(tmp_path, GOOD_COST.replace("| N2 | database | Not priced: platform not chosen | |\n", ""))
+    assert "no row for N2" in msg and "N1" not in msg
+    assert agent.cost_gaps(tmp_path, "## Components\n| K1 | a |\n## Infrastructure cost estimate\nx\n") == ""  # no resources to price
+
+
+def test_design_check_asks_for_the_cost_section_in_the_same_single_repair(tmp_path, monkeypatch):
+    doc, prompts = _setup(tmp_path, monkeypatch)
+    (tmp_path / "design.md").write_text("DES")
+    (tmp_path / "briefs").mkdir()
+    replies = iter([GOOD_INFRA, GOOD_COST])
+    monkeypatch.setattr(agent, "ask", lambda a, p: prompts.append(p) or next(replies))
+    monkeypatch.setattr(agent, "approve", lambda who: True)
+    agent.design([str(doc)])
+    assert len(prompts) == 2 and "cost estimate section is missing" in prompts[1]
+
+
+def test_design_template_asks_for_the_cost_estimate():
+    text = (agent.PROMPTS / "design.md").read_text()
+    for needed in ("## Infrastructure cost estimate", "Not priced: platform not chosen", "never quotes", "EVERY resource"):
+        assert needed in text, needed

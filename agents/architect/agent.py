@@ -144,7 +144,18 @@ def infra_gaps(briefs, text):
     return (" ".join(problems) + " Reply with the complete updated document, same sections.") if problems else ""
 
 
-CHECKS = {"design": all_of(untraced, unresolved, infra_gaps), "fit": unassessed, "delivery": unhandled, "economics": unestimated,
+def cost_gaps(briefs, text):
+    """design: the cost estimate must exist and have a row for every resource (N id) of the Infrastructure view."""
+    cost = section(text, "Infrastructure cost estimate")
+    if not cost.strip():
+        return "The Infrastructure cost estimate section is missing. Add it, with a row for every resource N1... of the Infrastructure view. Reply with the complete updated document, same sections."
+    ids = sorted(set(re.findall(r"^\|\s*(N\d+)\s*\|", section(text, "Infrastructure view"), re.M)))
+    if missing := [n for n in ids if not re.search(rf"\b{n}\b", cost)]:
+        return f"The Infrastructure cost estimate has no row for {', '.join(missing)}. Add a row for each (use \"Not priced: platform not chosen\" when no price is supportable). Reply with the complete updated document, same sections."
+    return ""
+
+
+CHECKS = {"design": all_of(untraced, unresolved, infra_gaps, cost_gaps), "fit": unassessed, "delivery": unhandled, "economics": unestimated,
           "proposal": unanswered, "discuss": undiscussed, "record": unlogged,
           "handoff": all_of(unindexed, unfollowed)}  # step -> fn(briefs_dir, output_text) -> fix-up prompt or ''
 
