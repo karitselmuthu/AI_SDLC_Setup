@@ -242,6 +242,12 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
     <label>Projects<select id="unProjects" multiple size="4" title="Leave nothing selected for all projects"></select></label>
     <button class="primary" type="submit">Create user</button></form><div class="muted">Roles and projects: select none for no limit. Hold Ctrl or Cmd to select several. A viewer reads only and never approves.</div><div class="err" id="unErr"></div></div></dialog>
 
+<dialog id="auditDlg"><div class="dlg-head"><b>Audit log</b><button id="auditClose">Close</button></div><div style="padding:14px;width:min(1000px,94vw)">
+  <form id="auditForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><label>Project<select id="auProject"><option value="">All</option><option value="page">Page only</option></select></label>
+    <label>Kind<select id="auKind"><option value="">All</option></select></label><label>Actor<input id="auActor"></label><label>Text<input id="auQ"></label>
+    <label>From<input id="auSince" type="date"></label><label>To<input id="auUntil" type="date"></label><button class="primary" type="submit">Filter</button><a class="ghost sm" id="auCsv" href="#" style="padding:6px">Download CSV</a></form>
+  <div id="auChain" class="muted" style="margin:8px 0"></div><div style="max-height:60vh;overflow:auto"><table class="usage" id="auTable"></table></div><div class="err" id="auErr"></div></div></dialog>
+
 <div class="layout">
 <aside class="side" aria-label="Projects">
   <button class="primary block" id="newBtn">+ New project</button>
@@ -347,7 +353,7 @@ async function boot(){try{me=await api("GET","/api/me")}catch(e){return}
  if(!me.user){showLogin();return}
  document.body.classList.toggle("agentuser",me.user.kind!=="admin");document.body.classList.toggle("viewer",me.user.kind==="viewer");if(me.user.kind!=="admin"&&location.hash==="#new")showHome();
  if(me.user.must_change){showPw(true);return}
- who.append(h("span",{},"Signed in as ",h("b",{},me.user.name)," · ",me.user.label),...(me.user.kind==="admin"?[h("button",{class:"ghost sm",id:"usersBtn",onclick:openUsers},"Users")]:[]),h("button",{class:"ghost sm",onclick:()=>showPw(false)},"Change password"),
+ who.append(h("span",{},"Signed in as ",h("b",{},me.user.name)," · ",me.user.label),...(me.user.kind==="admin"?[h("button",{class:"ghost sm",id:"usersBtn",onclick:openUsers},"Users"),h("button",{class:"ghost sm",id:"auditBtn",onclick:openAudit},"Audit")]:[]),h("button",{class:"ghost sm",onclick:()=>showPw(false)},"Change password"),
   h("button",{class:"ghost sm",title:"Ends every session of yours, on every browser",onclick:async()=>{try{await api("POST","/api/logout-all",{})}catch(_){}location.reload()}},"Sign out everywhere"),h("button",{class:"ghost sm",onclick:async()=>{try{await api("POST","/api/logout",{})}catch(_){}location.reload()}},"Sign out"))}
 function showPw(forced){$("pwView").hidden=false;$("pwErr").textContent="";$("pwCancel").hidden=forced;$("pwTitle").textContent=forced?"Change your password":"Change password";$("pwNote").textContent=forced?"An administrator set this password for you. Choose your own before you continue (10 or more characters).":"Choose a new password (10 or more characters). You will be signed in again."}
 $("pwCancel").onclick=()=>{$("pwView").hidden=true};
@@ -372,6 +378,15 @@ async function openUsers(){$("unErr").textContent="";try{const us=await api("GET
  if(!$("usersDlg").open)$("usersDlg").showModal()}catch(e){toast(e.message,"error")}}
 function fillRoles(){const k=$("unKind").value,rs=(window.ROLES||{})[k]||[];$("unRoles").replaceChildren(...rs.map(r=>h("option",{value:r},r)));$("unRoles").disabled=!rs.length}
 $("unKind").onchange=fillRoles;
+const auQuery=()=>new URLSearchParams(Object.entries({project:$("auProject").value,kind:$("auKind").value,actor:$("auActor").value.trim(),q:$("auQ").value.trim(),since:$("auSince").value,until:$("auUntil").value}).filter(e=>e[1])).toString();
+async function loadAudit(){$("auErr").textContent="";try{const r=await api("GET","/api/audit?"+auQuery());
+ $("auCsv").href="/api/audit.csv?"+auQuery();
+ const k=$("auKind"),keep=k.value;if(r.kinds.length>=k.options.length-1)k.replaceChildren(h("option",{value:""},"All"),...r.kinds.map(x=>h("option",{value:x},x)));k.value=keep;
+ $("auChain").replaceChildren(`Showing ${r.shown} of ${r.total}. Hash chains: `,...Object.entries(r.chains).map(([n,c])=>h("span",{style:"margin-right:8px;color:"+(c.ok?"inherit":"var(--bad,#b00)")},`${n} ${c.ok?"intact ("+c.rows+")":"BROKEN at row "+c.broken_at}`)));
+ $("auTable").replaceChildren(h("tr",{},...["Time (UTC)","Project","Kind","Actor","Action","Target","Result"].map(x=>h("th",{},x))),...r.rows.map(x=>h("tr",{},...[x.t,x.project,x.kind,x.actor,x.action,x.target,x.result].map(v=>h("td",{style:"word-break:break-word"},String(v))))))}catch(e){$("auErr").textContent=e.message}}
+async function openAudit(){try{const ps=await api("GET","/api/projects");$("auProject").replaceChildren(h("option",{value:""},"All"),h("option",{value:"page"},"Page only"),...ps.map(p=>h("option",{value:p.id},p.name)))}catch(_){}
+ await loadAudit();if(!$("auditDlg").open)$("auditDlg").showModal()}
+$("auditForm").onsubmit=ev=>{ev.preventDefault();loadAudit()};$("auditClose").onclick=()=>$("auditDlg").close();
 $("usersClose").onclick=()=>$("usersDlg").close();
 const sel=id=>{const v=[...$(id).selectedOptions].map(o=>o.value);return v.length?v:null};
 $("userForm").onsubmit=async ev=>{ev.preventDefault();$("unErr").textContent="";const k=$("unKind").value;try{await api("POST","/api/users",{name:$("unName").value.trim(),password:$("unPass").value,kind:k==="admin"?"admin":k==="viewer"?"viewer":"agent",agent:k==="admin"||k==="viewer"?null:k,

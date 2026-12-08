@@ -498,6 +498,42 @@ def me(user):
     return dict(auth=True, user=dict(users.public(user), label=users.label(user)) if user else None)
 
 
+def audit_view(q, limit=500):
+    """The audit rows of the page itself and of every project, newest first, filtered by project ('' page-level only is 'page'), kind, actor, text and dates (UTC, YYYY-MM-DD),
+    with whether each log's hash chain is intact. Read-only; `q` is a dict of single strings."""
+    sources = [("page", audit.path())] + [(f.parent.name, f.parent / "audit.jsonl") for f in sorted(PROJECTS.glob("*/project.json"))]
+    want = q.get("project") or ""
+    rows, chains = [], {}
+    for name, f in sources:
+        if not f.exists() or (want and want != name):
+            continue
+        ok, n = audit.verify(f)
+        chains[name] = dict(ok=ok, rows=n if ok else None, broken_at=None if ok else n)
+        for line in f.read_text().splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            rows.append(dict(project=name, **{k: r.get(k, "") for k in ("seq", "t", "kind", "actor", "action", "target", "result")}))
+    text, since, until = (q.get("q") or "").lower(), q.get("since") or "", q.get("until") or ""
+    keep = lambda r: ((not q.get("kind") or r["kind"] == q["kind"]) and (not q.get("actor") or q["actor"].lower() in r["actor"].lower()) and (not since or r["t"][:10] >= since)
+                      and (not until or r["t"][:10] <= until) and (not text or text in " ".join(str(v) for v in r.values()).lower()))
+    rows = sorted((r for r in rows if keep(r)), key=lambda r: (r["t"], r["project"], r["seq"] if isinstance(r["seq"], int) else 0), reverse=True)
+    return dict(rows=rows[:limit], total=len(rows), shown=min(limit, len(rows)), chains=chains, kinds=sorted({r["kind"] for r in rows}))
+
+
+def audit_csv(rows):
+    import csv
+    import io
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["time", "project", "seq", "kind", "actor", "action", "target", "result"])
+    for r in rows:
+        # a cell that starts with = + - @ would run as a formula in a spreadsheet, so it is prefixed with an apostrophe
+        w.writerow([("'" + str(c)) if str(c)[:1] and str(c)[0] in "=+-@" else c for c in (r["t"], r["project"], r["seq"], r["kind"], r["actor"], r["action"], r["target"], r["result"])])
+    return out.getvalue()
+
+
 def run_records(pid, limit=30):
     """One summary per recorded step run (runs.jsonl, written by core.traced), newest first: outcome, model calls and cost, repairs, whether the step's checks were met,
     and the approvals asked. This is a read-only view of what the agents recorded."""
@@ -1498,6 +1534,13 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/users":
                 self._need_admin()
                 return self._send(200, [users.public(x) for x in users.load()])
+            if u.path in ("/api/audit", "/api/audit.csv"):
+                self._need_admin()
+                q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                if u.path == "/api/audit":
+                    return self._send(200, audit_view(q))
+                body = audit_csv(audit_view(q, limit=100000)["rows"])
+                return self._send(200, body, "text/csv", headers={"Content-Disposition": 'attachment; filename="audit.csv"'})
             if u.path == "/api/roles":
                 self._need_admin()
                 return self._send(200, users.ROLES)
