@@ -5,6 +5,7 @@ import threading
 import pytest
 
 from test_users import U, PW  # noqa: F401
+from test_web import web  # noqa: F401
 from web import app, notify as N
 
 MAILS = []
@@ -70,11 +71,17 @@ def test_an_approval_prompt_goes_to_the_matching_approvers_with_an_address_and_c
     assert "Subject: [SDLC] Approval needed: Legal reviewer - Proj, architect qualify" in t and "http://page.test/" in t and "contracts" not in t
 
 
-def test_a_blocked_draft_goes_to_the_administrators(smtp):
+def test_a_blocked_draft_is_not_mailed_because_it_cannot_be_approved(smtp):
     U.add("root", PW, admin=True, email="root@example.test")
-    U.add("legal", PW, agent="architect", email="legal@example.test")
-    N.waiting("p", "Proj", "coder", "plan", "BLOCKED: checks not met (x)", wait=True)
-    assert [m["rcpt"] for m in MAILS] == [["root@example.test"]] and "blocked" in MAILS[0]["text"]
+    assert N.waiting("p", "Proj", "coder", "plan", "BLOCKED: checks not met (x)", wait=True) is None and not MAILS
+
+
+def test_the_check_command_shows_settings_but_not_the_password(monkeypatch):
+    monkeypatch.setenv("SDLC_SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("SDLC_SMTP_PASSWORD", "hunter2-secret")
+    monkeypatch.setenv("SDLC_AUTO_APPROVE", "notify")
+    out = N.check()
+    assert "smtp.example.test" in out and "hunter2-secret" not in out and "(set)" in out and "as if approved" in out
 
 
 def test_the_fallback_address_is_used_when_nobody_matching_has_one(smtp, monkeypatch):
@@ -105,3 +112,28 @@ def test_an_email_address_is_checked_and_shown_to_the_admin():
     with pytest.raises(ValueError, match="email"):
         U.add("bad", PW, agent="qa", email="nope")
     assert U.add("ok", PW, agent="qa", email="a@b.co")["email"] == "a@b.co"
+
+
+def test_with_auto_approve_the_run_goes_on_after_the_notice_and_is_recorded_as_auto(web, monkeypatch):
+    import json
+    from test_web import new, wait
+    monkeypatch.setenv("SDLC_AUTO_APPROVE", "notify")
+    pid = new(web)
+    assert web("POST", f"/api/projects/{pid}/run", dict(agent="architect", step="qualify"))[0] == 200
+    wait(lambda: (web("GET", f"/api/projects/{pid}")[1].get("run") or {}).get("state") == "done", 15)
+    rows = [json.loads(x) for x in (app.PROJECTS / pid / "answers.log").read_text().splitlines()]
+    assert rows and all(r["source"] == "auto" and r["approver"].startswith("auto: ") and r["answer"] == "y" for r in rows)
+
+
+def test_without_the_switch_the_run_waits_for_a_person(web, monkeypatch):
+    from test_web import new, wait
+    monkeypatch.delenv("SDLC_AUTO_APPROVE", raising=False)
+    pid = new(web)
+    web("POST", f"/api/projects/{pid}/run", dict(agent="architect", step="qualify"))
+    wait(lambda: (web("GET", f"/api/projects/{pid}")[1].get("run") or {}).get("state") == "awaiting")
+    assert not (app.PROJECTS / pid / "answers.log").exists()
+
+
+def test_a_promotion_is_never_answered_automatically(monkeypatch):
+    monkeypatch.setenv("SDLC_AUTO_APPROVE", "notify")
+    assert ("release", "promote") in app.NEVER_AUTO and ("sre", "remediate") in app.NEVER_AUTO

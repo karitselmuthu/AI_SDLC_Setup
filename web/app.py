@@ -1129,6 +1129,8 @@ class Run:
                     self.pending, self.state = dict(role=m.group(1)), "awaiting"
                     if first:
                         notify.waiting(self.pid, load(self.pid)["name"], self.agent, self.step, m.group(1))
+                        if notify.auto_after_notice() and not m.group(1).startswith("BLOCKED") and (self.agent, self.step) not in NEVER_AUTO:
+                            threading.Thread(target=self._auto, args=(m.group(1),), daemon=True).start()
         self.rc = self.proc.wait()
         with LOCK:
             self._lines(self.buf)
@@ -1136,6 +1138,16 @@ class Run:
             if self.state != "stopped":
                 self.state = "done" if self.rc == 0 else "failed"
         MANAGER.finished(self)
+
+    def _auto(self, role):
+        """SDLC_AUTO_APPROVE=notify: the approver was told by email, and the run goes on as if approved. It is recorded as source "auto" with the name "auto: <role>", never as a person.
+        A blocked draft, a production promotion and a remediation are never answered this way."""
+        try:
+            name = f"auto: {users.short(role)}"
+            self.respond("y", "", "auto", name)
+            record_answer(self.pid, self, role, "y", "auto", name)
+        except ValueError:
+            pass  # the prompt was answered or stopped meanwhile
 
     def respond(self, answer, feedback="", source="page", approver=""):
         with LOCK:
@@ -1145,7 +1157,7 @@ class Run:
                 raise ValueError("Approval is blocked: the step's checks are not met. Send it back with feedback saying what should change.")
             name = "operator" if source == "operator" else " ".join((approver or "").split())[:60] or "page"  # declared by the person, not proven; an operator driver is always "operator"
             (pdir(self.pid) / "approver.json").write_text(json.dumps(dict(name=name, source=source)))
-            self.log.append(f"[{'operator' if source == 'operator' else 'you'}] {'approved' if answer == 'y' else 'sent back'}: {self.pending['role']}"
+            self.log.append(f"[{'operator' if source == 'operator' else 'auto' if source == 'auto' else 'you'}] {'approved' if answer == 'y' else 'sent back'}: {self.pending['role']}"
                             + (f" ({' '.join(feedback.split())[:200]})" if answer == "n" else ""))
             self.pending, self.buf, self.state = None, "", "running"
             self.proc.stdin.write((answer + "\n").encode())
