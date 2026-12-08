@@ -215,7 +215,7 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
   <div class="brand"><span class="logo">AI</span>AI SDLC Tracker</div>
   <span class="hint">Nothing is approved until a person approves it.</span>
   <span id="hdrStatus" role="status" aria-live="polite"></span>
-  <span id="whoBox"></span>
+  <button class="ghost sm" id="metricsBtn" style="margin-left:auto" title="Run metrics and alerts from the run records">Metrics</button><span id="whoBox" style="margin-left:0"></span>
 </header>
 <div id="loginView" hidden>
   <form id="loginForm" autocomplete="on"><b style="font-size:18px">Sign in</b><div class="muted" id="loginNote">Use the account an administrator created for you.</div>
@@ -242,6 +242,9 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
     <label>Projects<select id="unProjects" multiple size="4" title="Leave nothing selected for all projects"></select></label>
     <button class="primary" type="submit">Create user</button></form><div class="muted">Roles and projects: select none for no limit. Hold Ctrl or Cmd to select several. A viewer reads only and never approves.</div><div class="err" id="unErr"></div></div></dialog>
 
+<dialog id="metricsDlg"><div class="dlg-head"><b>Metrics and alerts</b><button id="metricsClose">Close</button></div><div style="padding:14px;width:min(1000px,94vw)">
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label>Window<select id="mxDays"><option value="1">Last day</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select></label><span id="mxSum" class="muted"></span></div>
+  <div id="mxAlerts" style="margin:10px 0"></div><div style="max-height:46vh;overflow:auto"><table class="usage" id="mxTable"></table></div><div id="mxTrend" style="margin-top:10px"></div><div class="muted" id="mxNote" style="margin-top:8px"></div><div class="err" id="mxErr"></div></div></dialog>
 <dialog id="auditDlg"><div class="dlg-head"><b>Audit log</b><button id="auditClose">Close</button></div><div style="padding:14px;width:min(1000px,94vw)">
   <form id="auditForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><label>Project<select id="auProject"><option value="">All</option><option value="page">Page only</option></select></label>
     <label>Kind<select id="auKind"><option value="">All</option></select></label><label>Actor<input id="auActor"></label><label>Text<input id="auQ"></label>
@@ -378,6 +381,16 @@ async function openUsers(){$("unErr").textContent="";try{const us=await api("GET
  if(!$("usersDlg").open)$("usersDlg").showModal()}catch(e){toast(e.message,"error")}}
 function fillRoles(){const k=$("unKind").value,rs=(window.ROLES||{})[k]||[];$("unRoles").replaceChildren(...rs.map(r=>h("option",{value:r},r)));$("unRoles").disabled=!rs.length}
 $("unKind").onchange=fillRoles;
+const ms=n=>n==null?"–":n>=60?(n/60).toFixed(1)+" min":Math.round(n)+" s";
+async function loadMetrics(badgeOnly){try{const m=await api("GET","/api/metrics?days="+$("mxDays").value),n=m.alerts.filter(a=>a.level==="alert").length,w=m.alerts.length-n;
+ const b=$("metricsBtn");b.textContent=m.alerts.length?`Metrics · ${n?n+" alert"+(n===1?"":"s"):""}${n&&w?", ":""}${w?w+" to watch":""}`:"Metrics";b.style.color=n?"var(--bad)":w?"var(--warn)":"";if(badgeOnly)return;
+ const t=m.total;$("mxSum").textContent=`${t.runs} runs, ${t.errors} with an error, ${t.calls} model calls, $${t.usd.toFixed(2)} (today $${t.spent_today.toFixed(2)}), run time median ${ms(t.p50)}, 95th percentile ${ms(t.p95)}`;
+ $("mxAlerts").replaceChildren(...(m.alerts.length?m.alerts.map(a=>h("div",{style:"padding:6px 10px;margin:4px 0;border-left:4px solid "+(a.level==="alert"?"var(--bad)":"var(--warn)")},h("b",{},a.level==="alert"?"ALERT ":"Watch "),a.scope+": "+a.text)):[h("div",{class:"muted"},"No alerts in this window.")]));
+ $("mxTable").replaceChildren(h("tr",{},...["Agent: step","Runs","Errors","Unmet checks","First draft ok","Repairs","Calls","USD","Median","95th pct"].map(x=>h("th",{},x))),
+  ...m.steps.map(r=>h("tr",{},...[`${TITLES[r.agent]||r.agent}: ${r.step}`,r.runs,r.errors,r.judged?`${r.unmet}/${r.judged}`:"–",`${r.first_draft}/${r.runs}`,r.repairs,r.calls,"$"+r.usd.toFixed(2),ms(r.p50),ms(r.p95)].map(v=>h("td",{},String(v))))));
+ const mx=Math.max(1,...m.trend.map(d=>d.runs));$("mxTrend").replaceChildren(h("b",{},"Runs per day"),h("div",{style:"display:flex;gap:6px;align-items:flex-end;height:70px;margin-top:6px"},...m.trend.map(d=>h("div",{title:`${d.day}: ${d.runs} runs, ${d.errors} errors, $${d.usd.toFixed(2)}`,style:`flex:1;max-width:44px;height:${Math.max(4,d.runs/mx*64)}px;background:${d.errors?"var(--bad)":"var(--accent,#3b82f6)"};border-radius:3px 3px 0 0`}))),h("div",{class:"muted"},m.trend.length?m.trend[0].day+" to "+m.trend[m.trend.length-1].day+" (red: a day with an error)":"No runs in this window."));
+ const th=m.thresholds;$("mxNote").textContent=`Alert limits (set by SDLC_ALERT_* variables): error rate over ${(th.fail_rate*100)|0}%, unmet checks over ${(th.unmet_rate*100)|0}% (each needs ${th.min_runs}+ runs), 95th percentile over ${th.p95_secs} s, one run over $${th.run_usd}, a day over $${th.day_usd}; any cap stop, tool refusal or refused subagent. From the run records only.`;$("mxErr").textContent=""}catch(e){if(!badgeOnly)$("mxErr").textContent=e.message}}
+$("metricsBtn").onclick=async()=>{await loadMetrics(false);if(!$("metricsDlg").open)$("metricsDlg").showModal()};$("mxDays").onchange=()=>loadMetrics(false);$("metricsClose").onclick=()=>$("metricsDlg").close();
 const auQuery=()=>new URLSearchParams(Object.entries({project:$("auProject").value,kind:$("auKind").value,actor:$("auActor").value.trim(),q:$("auQ").value.trim(),since:$("auSince").value,until:$("auUntil").value}).filter(e=>e[1])).toString();
 async function loadAudit(){$("auErr").textContent="";try{const r=await api("GET","/api/audit?"+auQuery());
  $("auCsv").href="/api/audit.csv?"+auQuery();
@@ -391,7 +404,7 @@ $("usersClose").onclick=()=>$("usersDlg").close();
 const sel=id=>{const v=[...$(id).selectedOptions].map(o=>o.value);return v.length?v:null};
 $("userForm").onsubmit=async ev=>{ev.preventDefault();$("unErr").textContent="";const k=$("unKind").value;try{await api("POST","/api/users",{name:$("unName").value.trim(),password:$("unPass").value,kind:k==="admin"?"admin":k==="viewer"?"viewer":"agent",agent:k==="admin"||k==="viewer"?null:k,
   roles:k==="admin"||k==="viewer"?undefined:sel("unRoles"),projects:k==="admin"?undefined:sel("unProjects"),email:$("unEmail").value.trim()||undefined});$("unName").value=$("unPass").value="";openUsers()}catch(e){$("unErr").textContent=e.message}};
-boot();
+boot().then(()=>loadMetrics(true)).catch(()=>{});setInterval(()=>{if(!document.hidden)loadMetrics(true).catch(()=>{})},120000);
 function toast(msg,kind="info",ms=5000){const t=h("div",{class:"toast "+kind,role:"status"},msg);$("toasts").append(t);setTimeout(()=>t.classList.add("out"),ms);setTimeout(()=>t.remove(),ms+400)}
 const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 function md(src){const lines=esc(src||"").split("\n"),out=[];let i=0;const inl=t=>t.replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>");

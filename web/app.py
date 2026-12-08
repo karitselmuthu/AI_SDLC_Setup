@@ -41,6 +41,7 @@ import audit  # noqa: E402
 import chain  # noqa: E402
 import skipplan  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import metrics  # noqa: E402  (web/metrics.py: metrics and alerts from the run records)
 import tool_registry  # noqa: E402  (tool_registry.py at the project root: what every agent's model call may do)
 import notify  # noqa: E402  (web/notify.py: email notices)
 import users  # noqa: E402  (web/users.py: sign-in, sessions, the two kinds of user)
@@ -521,6 +522,15 @@ def audit_view(q, limit=500):
                       and (not until or r["t"][:10] <= until) and (not text or text in " ".join(str(v) for v in r.values()).lower()))
     rows = sorted((r for r in rows if keep(r)), key=lambda r: (r["t"], r["project"], r["seq"] if isinstance(r["seq"], int) else 0), reverse=True)
     return dict(rows=rows[:limit], total=len(rows), shown=min(limit, len(rows)), chains=chains, kinds=sorted({r["kind"] for r in rows}))
+
+
+def metrics_view(user_ok, days=7):
+    """Metrics and alerts over the run records of every project the caller may see (`user_ok(pid)`)."""
+    runs = []
+    for f in sorted(PROJECTS.glob("*/project.json")):
+        if user_ok(f.parent.name):
+            runs += metrics.read_runs(f.parent / "runs.jsonl", f.parent.name)
+    return metrics.compute(runs, days)
 
 
 def audit_csv(rows):
@@ -1563,6 +1573,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, audit_view(q))
                 body = audit_csv(audit_view(q, limit=100000)["rows"])
                 return self._send(200, body, "text/csv", headers={"Content-Disposition": 'attachment; filename="audit.csv"'})
+            if u.path == "/api/metrics":
+                q = parse_qs(u.query)
+                days = max(1, min(90, int((q.get("days") or ["7"])[0] or 7)))
+                return self._send(200, metrics_view(lambda pid: not users.exists() or self.source == "operator" or users.can_see(self.user, pid), days))
             if u.path == "/api/tools":
                 return self._send(200, tool_registry.registry())
             if u.path == "/api/roles":
@@ -1594,6 +1608,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(403, {"error": str(e)})
         except KeyError as e:
             self._send(404, {"error": str(e).strip("'\"")})
+        except ValueError as e:  # a bad query value (for example days=x)
+            self._send(400, {"error": str(e)})
 
     def do_POST(self):
         if not self._guard(True):
