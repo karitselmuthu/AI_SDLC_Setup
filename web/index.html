@@ -237,7 +237,7 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
   <div class="muted" style="margin-bottom:8px">An administrator may do everything. An approver belongs to one agent and may only approve or send back that agent's prompts.</div>
   <div id="usersBody"></div>
   <form id="userForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:12px"><label>Name<input id="unName" required></label><label>Password (10+ characters)<input id="unPass" type="password" autocomplete="new-password" required></label>
-    <label>Kind<select id="unKind"><option value="admin">Administrator</option><option value="viewer">Viewer (read only)</option><option value="triage">Work Intake approver</option><option value="architect">Architect approver</option><option value="coder">Coder approver</option><option value="qa">QA approver</option><option value="review">Review approver</option><option value="release">Release approver</option><option value="sre">SRE approver</option></select></label>
+    <label>Email (for notices)<input id="unEmail" type="email" placeholder="optional"></label><label>Kind<select id="unKind"><option value="admin">Administrator</option><option value="viewer">Viewer (read only)</option><option value="triage">Work Intake approver</option><option value="architect">Architect approver</option><option value="coder">Coder approver</option><option value="qa">QA approver</option><option value="review">Review approver</option><option value="release">Release approver</option><option value="sre">SRE approver</option></select></label>
     <label>Roles (approvers only)<select id="unRoles" multiple size="4" title="Leave nothing selected for all roles of the agent"></select></label>
     <label>Projects<select id="unProjects" multiple size="4" title="Leave nothing selected for all projects"></select></label>
     <button class="primary" type="submit">Create user</button></form><div class="muted">Roles and projects: select none for no limit. Hold Ctrl or Cmd to select several. A viewer reads only and never approves.</div><div class="err" id="unErr"></div></div></dialog>
@@ -375,7 +375,7 @@ $("unKind").onchange=fillRoles;
 $("usersClose").onclick=()=>$("usersDlg").close();
 const sel=id=>{const v=[...$(id).selectedOptions].map(o=>o.value);return v.length?v:null};
 $("userForm").onsubmit=async ev=>{ev.preventDefault();$("unErr").textContent="";const k=$("unKind").value;try{await api("POST","/api/users",{name:$("unName").value.trim(),password:$("unPass").value,kind:k==="admin"?"admin":k==="viewer"?"viewer":"agent",agent:k==="admin"||k==="viewer"?null:k,
-  roles:k==="admin"||k==="viewer"?undefined:sel("unRoles"),projects:k==="admin"?undefined:sel("unProjects")});$("unName").value=$("unPass").value="";openUsers()}catch(e){$("unErr").textContent=e.message}};
+  roles:k==="admin"||k==="viewer"?undefined:sel("unRoles"),projects:k==="admin"?undefined:sel("unProjects"),email:$("unEmail").value.trim()||undefined});$("unName").value=$("unPass").value="";openUsers()}catch(e){$("unErr").textContent=e.message}};
 boot();
 function toast(msg,kind="info",ms=5000){const t=h("div",{class:"toast "+kind,role:"status"},msg);$("toasts").append(t);setTimeout(()=>t.classList.add("out"),ms);setTimeout(()=>t.remove(),ms+400)}
 const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");

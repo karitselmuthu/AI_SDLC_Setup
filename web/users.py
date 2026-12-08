@@ -108,7 +108,7 @@ def find(name):
 
 def public(u):
     return dict(name=u["name"], kind=u["kind"], agent=u.get("agent"), disabled=bool(u.get("disabled")), created=u.get("created", ""), must_change=bool(u.get("must_change")),
-                roles=u.get("roles"), projects=u.get("projects"))
+                roles=u.get("roles"), projects=u.get("projects"), email=u.get("email"))
 
 
 def label(u):
@@ -144,7 +144,7 @@ def check_password(password):
         raise ValueError(f"The password must be at least {MIN_PASSWORD} characters.")
 
 
-def add(name, password, admin=False, agent=None, temporary=False, viewer=False, roles=None, projects=None):
+def add(name, password, admin=False, agent=None, temporary=False, viewer=False, roles=None, projects=None, email=None):
     """`temporary` is for a password an administrator chose for someone else: the person must change it when they first sign in. `roles` limits an approver to named roles of
     their agent, `projects` limits an approver or viewer to named projects (None: no limit)."""
     if not NAME.fullmatch(name or ""):
@@ -156,12 +156,14 @@ def add(name, password, admin=False, agent=None, temporary=False, viewer=False, 
     if admin and (roles is not None or projects is not None):
         raise ValueError("An administrator reaches everything; roles and projects cannot be limited.")
     roles, projects = _clean_access(agent, roles, projects)
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip()):
+        raise ValueError("That is not an email address.")
     check_password(password)
     users = load()
     if find(name):
         raise ValueError("That user name is already taken.")
     salt = secrets.token_bytes(16)
-    users.append(dict(name=name, kind="admin" if admin else "viewer" if viewer else "agent", agent=agent or None, roles=roles, projects=projects, salt=salt.hex(), hash=_hash(password, salt),
+    users.append(dict(name=name, kind="admin" if admin else "viewer" if viewer else "agent", agent=agent or None, roles=roles, projects=projects, email=(email or "").strip() or None, salt=salt.hex(), hash=_hash(password, salt),
                       disabled=False, created=time.strftime("%Y-%m-%dT%H:%M:%S"), must_change=bool(temporary)))
     save(users)
     return public(users[-1])
@@ -318,7 +320,7 @@ def main(argv=None):
         else:
             agent = a[a.index("--agent") + 1] if "--agent" in a else None
             lst = lambda f: [x.strip() for x in a[a.index(f) + 1].split(",") if x.strip()] if f in a else None
-            print(add(name, pw, "--admin" in a, agent, viewer="--viewer" in a, roles=lst("--roles"), projects=lst("--projects")))
+            print(add(name, pw, "--admin" in a, agent, viewer="--viewer" in a, roles=lst("--roles"), projects=lst("--projects"), email=a[a.index("--email") + 1] if "--email" in a else None))
     except ValueError as e:
         sys.exit(str(e))
 

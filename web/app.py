@@ -41,6 +41,7 @@ import audit  # noqa: E402
 import chain  # noqa: E402
 import skipplan  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import notify  # noqa: E402  (web/notify.py: email notices)
 import users  # noqa: E402  (web/users.py: sign-in, sessions, the two kinds of user)
 from http.cookies import SimpleCookie  # noqa: E402
 from coder import adapters  # noqa: E402
@@ -1088,7 +1089,10 @@ class Run:
                 *done, self.buf = self.buf.split("\n")
                 self._lines("\n".join(done))
                 if (m := APPROVE.search(self.buf)):
+                    first = not self.pending or self.pending["role"] != m.group(1)
                     self.pending, self.state = dict(role=m.group(1)), "awaiting"
+                    if first:
+                        notify.waiting(self.pid, load(self.pid)["name"], self.agent, self.step, m.group(1))
         self.rc = self.proc.wait()
         with LOCK:
             self._lines(self.buf)
@@ -1564,7 +1568,7 @@ class Handler(BaseHTTPRequestHandler):
                 for x in projects or []:
                     pdir(x)  # a project list may only name projects that exist
                 made = users.add(data.get("name", ""), data.get("password", ""), kind == "admin", data.get("agent") or None, temporary=True, viewer=kind == "viewer",
-                                 roles=data.get("roles"), projects=projects)
+                                 roles=data.get("roles"), projects=projects, email=data.get("email"))
                 audit.log("user", self.who(), "create", made["name"], f"{made['kind']} {made['agent'] or ''} roles={made['roles'] or 'all'} projects={made['projects'] if made['projects'] is not None else 'all'}".strip())
                 retire_operator_token_file()
                 return self._send(200, made)
