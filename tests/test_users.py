@@ -29,7 +29,7 @@ def team():
 
 def test_a_user_is_an_admin_or_an_approver_for_one_known_agent():
     assert U.add("root", PW, admin=True)["kind"] == "admin"
-    assert U.add("arch", PW, agent="architect") == dict(name="arch", kind="agent", agent="architect", disabled=False, created=U.find("arch")["created"], must_change=False, roles=None, projects=None, email=None)
+    assert U.add("arch", PW, agent="architect") == dict(name="arch", kind="agent", agent="architect", disabled=False, created=U.find("arch")["created"], must_change=False, roles=None, projects=None, email=None, acting_for=[])
     for kwargs, why in ((dict(admin=True, agent="qa"), "exactly one"), (dict(), "exactly one"), (dict(agent="cook"), "agent must be one of")):
         with pytest.raises(ValueError, match=why):
             U.add("someone", PW, **kwargs)

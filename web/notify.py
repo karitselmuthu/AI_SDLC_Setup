@@ -38,6 +38,7 @@ def auto_after_notice():
 def recipients(pid, agent, role, blocked=False):
     """An approval prompt goes to the approvers who may answer it in this project. Users without an address are skipped; if nobody is left, SDLC_NOTIFY_TO is used."""
     got = [u for u in users.load() if u["kind"] == "agent" and users.can_approve(u, agent, role) and users.can_see(u, pid)]
+    got += [d for u in got for d in users.delegates_of(u)]  # whoever holds an active delegation from them is told too
     mail = sorted({u["email"] for u in got if u.get("email") and not u.get("disabled")})
     return mail or [x.strip() for x in os.environ.get("SDLC_NOTIFY_TO", "").split(",") if x.strip()]
 

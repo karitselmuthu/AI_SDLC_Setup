@@ -751,7 +751,7 @@ def record_answer(pid, run, role, answer, source, approver=""):
                **({"approver": " ".join(approver.split())[:60]} if approver.strip() and source != "operator" else {}))
     with open(pdir(pid) / "answers.log", "a") as f:
         f.write(json.dumps(row) + "\n")
-    audit.log("answer", source, "approve" if answer == "y" else "send back", f"{run.agent}:{run.step}", role, where=pdir(pid) / "audit.jsonl")
+    audit.log("answer", source, "approve" if answer == "y" else "send back", f"{run.agent}:{run.step}", role, where=pdir(pid) / "audit.jsonl", approver=approver if source != "operator" else "operator")
 
 
 EVIDENCE = [("scope", "triage", "approved-scope.md"), ("design", "architect", "solution-baseline.md"), ("qa", "qa", "qa-recommendation.md"),
@@ -1579,6 +1579,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, metrics_view(lambda pid: not users.exists() or self.source == "operator" or users.can_see(self.user, pid), days))
             if u.path == "/api/tools":
                 return self._send(200, tool_registry.registry())
+            if u.path == "/api/delegations":
+                me_ = (self.user or {}).get("name", "")
+                admin = not users.exists() or self.source == "operator" or (self.user and self.user["kind"] == "admin")
+                return self._send(200, [dict(x, active=users.is_active(x)) for x in reversed(users.delegations()) if admin or me_ in (x["frm"], x["to"])])
+            if u.path == "/api/delegates":
+                return self._send(200, [dict(name=x["name"], agent=x.get("agent")) for x in users.load() if x["kind"] == "agent" and not x.get("disabled") and x["name"] != (self.user or {}).get("name")])
             if u.path == "/api/roles":
                 self._need_admin()
                 return self._send(200, users.ROLES)
@@ -1639,6 +1645,25 @@ class Handler(BaseHTTPRequestHandler):
                 users.logout_all(self.user["name"])
                 audit.log("user", self.user["name"], "signed out everywhere", self.user["name"], "")
                 return self._send(200, {"ok": True}, headers={"Set-Cookie": "sdlc_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})
+            if u == "/api/delegations":
+                to = data.get("to", "")
+                frm = data.get("from") if (users.exists() and self.user and self.user["kind"] == "admin") or self.source == "operator" else (self.user or {}).get("name")
+                if not frm:
+                    raise PermissionError("Sign in as an approver, or as an administrator to arrange a backup for someone.")
+                row = users.delegate(frm, to, data.get("until", ""), data.get("reason", ""), self.who())
+                audit.log("user", self.who(), "delegate", f"{row['frm']} to {row['to']}", f"until {row['until']}: {row['reason']}")
+                return self._send(200, row)
+            m = re.fullmatch(r"/api/delegations/([0-9a-f]+)/revoke", u)
+            if m:
+                d = next((x for x in users.delegations() if x["id"] == m.group(1)), None)
+                if not d:
+                    raise KeyError("no such delegation")
+                mine = self.user and self.user["name"] in (d["frm"], d["to"])
+                if not (mine or self.source == "operator" or (self.user and self.user["kind"] == "admin")):
+                    raise PermissionError("Only the person who delegated, the person who received it, or an administrator can revoke it.")
+                users.revoke(d["id"], self.who())
+                audit.log("user", self.who(), "revoke delegation", f"{d['frm']} to {d['to']}", "")
+                return self._send(200, {"ok": True})
             if u == "/api/operator-token":
                 if not (self.user and self.user["kind"] == "admin"):
                     raise PermissionError("Only a signed-in administrator can issue the operator token.")
@@ -1721,9 +1746,11 @@ class Handler(BaseHTTPRequestHandler):
                 role = (run.pending or {}).get("role", "")
                 if users.exists() and self.source != "operator":
                     blocked = role.startswith("BLOCKED")  # a blocked prompt can only be sent back, whoever answers it
-                    if not users.can_approve(self.user, run.agent, role="" if blocked and not self.user.get("roles") else (self.user["roles"][0] if blocked else role)):
+                    # a blocked prompt can only be sent back, so which role it names does not matter; check against the user's own first role (or a delegator's)
+                    basis = users.basis(self.user, run.agent, role, pid) if not blocked else next((b for b in [users.basis(self.user, run.agent, r, pid) for r in (self.user.get("roles") or [""])] + [users.basis(self.user, run.agent, "", pid)] if b is not None), None)
+                    if basis is None:
                         raise PermissionError(f"Your account ({users.label(self.user)}) cannot answer this prompt ({users.short(role) or 'no role'}, {run.agent} agent).")
-                    declared = self.user["name"]  # proven by the sign-in, not typed
+                    declared = self.user["name"] + (f" for {basis}" if basis else "")  # proven by the sign-in, not typed; "for" names the person whose delegation is used
                 else:
                     declared = data.get("approver") or ""
                 run.respond(data["answer"], data.get("feedback") or "", self.source, declared)

@@ -45,19 +45,30 @@ def path():
     return pathlib.Path(os.environ.get("SDLC_USERS_FILE") or ROOT / "users.json")
 
 
-def load():
+def _read():
     try:
-        return json.loads(path().read_text()).get("users", [])
+        d = json.loads(path().read_text())
+        return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
-        return []
+        return {}
+
+
+def _write(d):
+    p = path()
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=1))
+    tmp.chmod(0o600)
+    tmp.replace(p)
+
+
+def load():
+    return _read().get("users", [])
 
 
 def save(users):
-    p = path()
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(dict(users=users), indent=1))
-    tmp.chmod(0o600)
-    tmp.replace(p)
+    d = _read()
+    d["users"] = users  # the delegations in the same file are kept
+    _write(d)
 
 
 def sessions_path():
@@ -108,7 +119,7 @@ def find(name):
 
 def public(u):
     return dict(name=u["name"], kind=u["kind"], agent=u.get("agent"), disabled=bool(u.get("disabled")), created=u.get("created", ""), must_change=bool(u.get("must_change")),
-                roles=u.get("roles"), projects=u.get("projects"), email=u.get("email"))
+                roles=u.get("roles"), projects=u.get("projects"), email=u.get("email"), acting_for=[d["name"] for d in delegators(u)])
 
 
 def label(u):
@@ -285,9 +296,95 @@ def can_approve(u, run_agent, role=""):
     return not u.get("roles") or (bool(role) and short(role) in u["roles"])
 
 
-def can_see(u, pid):
-    """May this user open this project? Administrators all; others all unless they were given a project list."""
+def _sees(u, pid):
     return bool(u) and (u["kind"] == "admin" or u.get("projects") is None or pid in u["projects"])
+
+
+def can_see(u, pid):
+    """May this user open this project? Administrators all; others all unless they were given a project list; and anything a person who delegated to them can open."""
+    return _sees(u, pid) or any(_sees(d, pid) for d in delegators(u))
+
+
+# ---- delegation: an approver hands their approvals to another user for a limited time ------------------------------------------------------------------
+# An approver (or an administrator, for a backup arrangement) lets another enabled approver or administrator answer what the first could answer: the same agent, roles and projects,
+# for at most MAX_DELEGATION_DAYS and never longer than a date written down. It never passes on more than the delegator has, it is not passed on again (depth 1), the delegate signs
+# in as themselves, and the answer is recorded as "<delegate> for <delegator>" (separation of duties counts both names as one person). It can be revoked at any time.
+MAX_DELEGATION_DAYS = 30
+
+
+def today():
+    return time.strftime("%Y-%m-%d")
+
+
+def delegations():
+    return _read().get("delegations", [])
+
+
+def is_active(d, on=None):
+    return not d.get("revoked") and (on or today()) <= d["until"]
+
+
+def delegate(frm, to, until, reason, by):
+    """Create a delegation. Raises ValueError with a reason a person can act on."""
+    src, dst = find(frm), find(to)
+    if not src or src["kind"] != "agent" or src.get("disabled"):
+        raise ValueError("Only an enabled approver can delegate; an administrator can already approve everything.")
+    if not dst or dst.get("disabled") or dst["kind"] not in ("agent", "admin"):
+        raise ValueError("The person to delegate to must be an enabled approver or administrator.")
+    if dst["kind"] == "admin":
+        raise ValueError("An administrator can already approve everything; delegate to another approver.")
+    if src["name"] == dst["name"]:
+        raise ValueError("Delegate to someone else.")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", until or ""):
+        raise ValueError("Give the end date as YYYY-MM-DD.")
+    last = time.strftime("%Y-%m-%d", time.localtime(time.time() + MAX_DELEGATION_DAYS * 86400))
+    if not today() <= until <= last:
+        raise ValueError(f"The end date must be from today to {last} ({MAX_DELEGATION_DAYS} days at most).")
+    if not (reason or "").strip():
+        raise ValueError("Say why (for example: on leave).")
+    data = _read()
+    ds = data.get("delegations", [])
+    if any(is_active(x) and x["frm"] == src["name"] and x["to"] == dst["name"] for x in ds):
+        raise ValueError("That delegation is already active. Revoke it first to change it.")
+    row = dict(id=secrets.token_hex(4), frm=src["name"], to=dst["name"], until=until, reason=" ".join(reason.split())[:200], by=by, created=time.strftime("%Y-%m-%dT%H:%M:%S"), revoked=False)
+    data["delegations"] = ds + [row]
+    data.setdefault("users", load())
+    _write(data)
+    return row
+
+
+def revoke(did, by):
+    data = _read()
+    d = next((x for x in data.get("delegations", []) if x["id"] == did), None)
+    if not d:
+        raise KeyError("no such delegation")
+    d.update(revoked=True, revoked_by=by, revoked_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
+    _write(data)
+    return d
+
+
+def delegators(u):
+    """The enabled approvers whose active delegations name this user."""
+    if not u or u["kind"] == "viewer":
+        return []
+    names = {d["frm"] for d in delegations() if d["to"].lower() == u["name"].lower() and is_active(d)}
+    return [x for x in load() if x["name"] in names and x["kind"] == "agent" and not x.get("disabled")]
+
+
+def delegates_of(u):
+    """The enabled users who hold an active delegation from this approver."""
+    names = {d["to"] for d in delegations() if d["frm"] == u["name"] and is_active(d)}
+    return [x for x in load() if x["name"] in names and not x.get("disabled")]
+
+
+def basis(u, run_agent, role="", pid=None):
+    """On what right may this user answer this prompt? "" their own; the delegator's name when it is by delegation; None when not at all."""
+    if can_approve(u, run_agent, role) and (pid is None or _sees(u, pid)):
+        return ""
+    for d in delegators(u):
+        if can_approve(d, run_agent, role) and (pid is None or _sees(d, pid)):
+            return d["name"]
+    return None
 
 
 def main(argv=None):

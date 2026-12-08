@@ -242,6 +242,11 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
     <label>Projects<select id="unProjects" multiple size="4" title="Leave nothing selected for all projects"></select></label>
     <button class="primary" type="submit">Create user</button></form><div class="muted">Roles and projects: select none for no limit. Hold Ctrl or Cmd to select several. A viewer reads only and never approves.</div><div class="err" id="unErr"></div></div></dialog>
 
+<dialog id="delegDlg"><div class="dlg-head"><b>Delegation and backup approvers</b><button id="delegClose">Close</button></div><div style="padding:14px;width:min(820px,94vw)">
+  <div class="muted" style="margin-bottom:8px">Let another approver answer what you can answer (your agent, roles and projects) until a date you choose, at most 30 days. They sign in as themselves; the record reads "name for you". It is not passed on again, and you can revoke it at any time. An administrator can arrange a backup for someone.</div>
+  <form id="delegForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><label id="dgFromBox" hidden>Approver<select id="dgFrom"></select></label><label>Delegate to<select id="dgTo" required></select></label>
+    <label>Until<input id="dgUntil" type="date" required></label><label>Reason<input id="dgReason" required placeholder="on leave"></label><button class="primary" type="submit">Delegate</button></form>
+  <div class="err" id="dgErr"></div><table class="usage" id="dgTable" style="margin-top:10px"></table></div></dialog>
 <dialog id="metricsDlg"><div class="dlg-head"><b>Metrics and alerts</b><button id="metricsClose">Close</button></div><div style="padding:14px;width:min(1000px,94vw)">
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label>Window<select id="mxDays"><option value="1">Last day</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select></label><span id="mxSum" class="muted"></span></div>
   <div id="mxAlerts" style="margin:10px 0"></div><div style="max-height:46vh;overflow:auto"><table class="usage" id="mxTable"></table></div><div id="mxTrend" style="margin-top:10px"></div><div class="muted" id="mxNote" style="margin-top:8px"></div><div class="err" id="mxErr"></div></div></dialog>
@@ -356,7 +361,7 @@ async function boot(){try{me=await api("GET","/api/me")}catch(e){return}
  if(!me.user){showLogin();return}
  document.body.classList.toggle("agentuser",me.user.kind!=="admin");document.body.classList.toggle("viewer",me.user.kind==="viewer");if(me.user.kind!=="admin"&&location.hash==="#new")showHome();
  if(me.user.must_change){showPw(true);return}
- who.append(h("span",{},"Signed in as ",h("b",{},me.user.name)," · ",me.user.label),...(me.user.kind==="admin"?[h("button",{class:"ghost sm",id:"usersBtn",onclick:openUsers},"Users"),h("button",{class:"ghost sm",id:"auditBtn",onclick:openAudit},"Audit")]:[]),h("button",{class:"ghost sm",onclick:()=>showPw(false)},"Change password"),
+ who.append(h("span",{},"Signed in as ",h("b",{},me.user.name)," · ",me.user.label,...((me.user.acting_for||[]).length?[h("span",{style:"color:var(--warn)",title:"Active delegations to you"}," · acting for "+me.user.acting_for.join(", "))]:[])),...(me.user.kind==="viewer"?[]:[h("button",{class:"ghost sm",id:"delegBtn",title:"Hand your approvals to another approver for a while, or see who acts for you",onclick:openDeleg},"Delegation")]),...(me.user.kind==="admin"?[h("button",{class:"ghost sm",id:"usersBtn",onclick:openUsers},"Users"),h("button",{class:"ghost sm",id:"auditBtn",onclick:openAudit},"Audit")]:[]),h("button",{class:"ghost sm",onclick:()=>showPw(false)},"Change password"),
   h("button",{class:"ghost sm",title:"Ends every session of yours, on every browser",onclick:async()=>{try{await api("POST","/api/logout-all",{})}catch(_){}location.reload()}},"Sign out everywhere"),h("button",{class:"ghost sm",onclick:async()=>{try{await api("POST","/api/logout",{})}catch(_){}location.reload()}},"Sign out"))}
 function showPw(forced){$("pwView").hidden=false;$("pwErr").textContent="";$("pwCancel").hidden=forced;$("pwTitle").textContent=forced?"Change your password":"Change password";$("pwNote").textContent=forced?"An administrator set this password for you. Choose your own before you continue (10 or more characters).":"Choose a new password (10 or more characters). You will be signed in again."}
 $("pwCancel").onclick=()=>{$("pwView").hidden=true};
@@ -381,6 +386,15 @@ async function openUsers(){$("unErr").textContent="";try{const us=await api("GET
  if(!$("usersDlg").open)$("usersDlg").showModal()}catch(e){toast(e.message,"error")}}
 function fillRoles(){const k=$("unKind").value,rs=(window.ROLES||{})[k]||[];$("unRoles").replaceChildren(...rs.map(r=>h("option",{value:r},r)));$("unRoles").disabled=!rs.length}
 $("unKind").onchange=fillRoles;
+async function openDeleg(){$("dgErr").textContent="";try{const admin=me.user.kind==="admin",ds=await api("GET","/api/delegates"),all=await api("GET","/api/delegations");
+ $("dgFromBox").hidden=!admin;if(admin){const us=(await api("GET","/api/users")).filter(u=>u.kind==="agent"&&!u.disabled);$("dgFrom").replaceChildren(...us.map(u=>h("option",{value:u.name},u.name+" ("+u.agent+")")))}
+ $("dgTo").replaceChildren(...ds.map(u=>h("option",{value:u.name},u.name+" ("+u.agent+")")));const t=new Date(),pad=n=>String(n).padStart(2,"0"),fmt=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`,mx=new Date(t.getTime()+30*864e5);
+ $("dgUntil").min=fmt(t);$("dgUntil").max=fmt(mx);if(!$("dgUntil").value)$("dgUntil").value=fmt(new Date(t.getTime()+7*864e5));
+ $("dgTable").replaceChildren(h("tr",{},...["From","To","Until","Reason","Status",""].map(x=>h("th",{},x))),...all.map(d=>h("tr",{},h("td",{},d.frm),h("td",{},d.to),h("td",{},d.until),h("td",{},d.reason+(d.by!==d.frm?` (arranged by ${d.by})`:"")),h("td",{},d.revoked?"revoked":d.active?"active":"ended"),
+  h("td",{},d.active?h("button",{class:"ghost sm",onclick:async()=>{try{await api("POST",`/api/delegations/${d.id}/revoke`,{});openDeleg()}catch(e){$("dgErr").textContent=e.message}}},"Revoke"):""))));
+ if(!$("delegDlg").open)$("delegDlg").showModal()}catch(e){toast(e.message,"error")}}
+$("delegClose").onclick=()=>$("delegDlg").close();
+$("delegForm").onsubmit=async ev=>{ev.preventDefault();$("dgErr").textContent="";try{await api("POST","/api/delegations",{to:$("dgTo").value,until:$("dgUntil").value,reason:$("dgReason").value.trim(),from:$("dgFromBox").hidden?undefined:$("dgFrom").value});$("dgReason").value="";openDeleg()}catch(e){$("dgErr").textContent=e.message}};
 const ms=n=>n==null?"–":n>=60?(n/60).toFixed(1)+" min":Math.round(n)+" s";
 async function loadMetrics(badgeOnly){try{const m=await api("GET","/api/metrics?days="+$("mxDays").value),n=m.alerts.filter(a=>a.level==="alert").length,w=m.alerts.length-n;
  const b=$("metricsBtn");b.textContent=m.alerts.length?`Metrics · ${n?n+" alert"+(n===1?"":"s"):""}${n&&w?", ":""}${w?w+" to watch":""}`:"Metrics";b.style.color=n?"var(--bad)":w?"var(--warn)":"";if(badgeOnly)return;

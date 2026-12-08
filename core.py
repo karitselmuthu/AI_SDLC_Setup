@@ -500,12 +500,15 @@ def sign(name, out, roles, log, ask=None):
             if not ask(label):
                 return False
             actor = LAST["actor"]
-            if not actor or actor not in done or os.environ.get("SDLC_SEPARATION", "1") == "0":
+            # "bob for alice" is bob acting on a delegation from alice: both names count as one duty-holder, so neither can also approve another role of this step
+            who = lambda a: {x.strip().lower() for x in a.split(" for ")} if a else set()
+            earlier = next((r for k, r in done.items() if who(k) & who(actor)), None) if actor else None
+            if earlier is None or os.environ.get("SDLC_SEPARATION", "1") == "0":
                 break
             tries += 1
-            trace("duty_conflict", role=role, actor=actor, already=done[actor])
-            audit.log("duty_conflict", actor, "approve", f"{name}:{role}", f"already approved {done[actor]}")
-            print(f"SEPARATION OF DUTIES: {actor} already approved '{done[actor]}' for {name}. A different person must approve '{role}'.")
+            trace("duty_conflict", role=role, actor=actor, already=earlier)
+            audit.log("duty_conflict", actor, "approve", f"{name}:{role}", f"already approved {earlier}")
+            print(f"SEPARATION OF DUTIES: {actor} already approved '{earlier}' for {name}. A different person must approve '{role}'.")
             if tries >= MAX_DUTY_CONFLICTS:
                 print("No different approver answered. The draft is sent back.")
                 return False
