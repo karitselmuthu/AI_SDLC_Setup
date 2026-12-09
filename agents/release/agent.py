@@ -5,7 +5,7 @@
   python agents/release/agent.py plan [--aws-profile FILE]    3. rollout plan with health checks and rollback (model drafts, code checks; --aws-profile: AWS Lambda commands come from code)
   python agents/release/agent.py provenance [--repo PATH]     4. artifact identity and an immutable release candidate, by code
   python agents/release/agent.py config [--repo PATH]         5. target configuration and secret references (never values), by code
-  python agents/release/agent.py promote [--repo PATH] [--dry-run]        6. runs the approved promotion commands, only after the Release Manager approves them
+  python agents/release/agent.py promote [--repo PATH] [--dry-run] [--attempt-checked]   6. runs the approved promotion commands, only after the Release Manager approves them
   python agents/release/agent.py monitor [--repo PATH]        7. samples the health checks and applies the plan's pause and rollback thresholds
   python agents/release/agent.py rollback [--manual]          8. runs the pre-approved rollback when a threshold was reached
   python agents/release/agent.py close                        9. the release history, by code
@@ -621,6 +621,30 @@ def promoted_envs(art):
     return {r["env"] for r in map(json.loads, p.read_text().splitlines()) if r.get("artifact") == art and r.get("ok")} if p.exists() else set()
 
 
+def attempts_path():
+    return HERE / "promotion-attempts.jsonl"
+
+
+def attempt_state(art, env, version=""):
+    """Where the last promotion of this artifact and version to this environment stands (a new version of the same artifact name is a new promotion), from the attempt log: open (started, no outcome recorded: the process may have died
+    mid-way, so the real state of the target is unknown), promoted, failed, rolled back or cleared (a person checked the target). "" if never attempted."""
+    state = ""
+    try:
+        lines = attempts_path().read_text().splitlines()
+    except OSError:
+        return state
+    for r in map(json.loads, lines):
+        if r.get("artifact") == art and r.get("env") == env and r.get("version", "") == version:
+            state = {"started": "open", "rolled_back": "rolled back", "cleared": "cleared"}.get(r["state"]) or ("promoted" if r.get("ok") else "failed")
+    return state
+
+
+def log_attempt(state, art, env, **kw):
+    """Written before the first command runs (state started) and after the outcome, so a promotion that dies in between is visible and is never rerun blindly."""
+    with attempts_path().open("a") as fh:
+        fh.write(json.dumps(dict(state=state, artifact=art, env=env, run=core.RUN.get("id", ""), corr=core.corr(), at=datetime.now(timezone.utc).isoformat(timespec="seconds"), **kw)) + "\n")
+
+
 def aws_account_problem(briefs, repo):
     """For an AWS plan, the approved plan's first command checks the account. It is run now, read-only, before the Release Manager is asked: a wrong account or an expired session stops here."""
     first = [shell_cmd(r[1]) for r in rows(plan_text(briefs), "Promotion commands") if len(r) > 1 and stated(r[1])][:1]
@@ -650,6 +674,14 @@ def promotion_refusals(briefs, repo):
         why.append("Configuration: a configuration or secret reference failed its check")
     if acct := aws_account_problem(briefs, repo):
         why.append(acct)
+    art = (lock or {}).get("ref") or clean(f.get("Artifact", ""))
+    ver = clean(f.get("Version", ""))
+    st = attempt_state(art, env, ver)
+    if st == "open":
+        why.append(f"Uncertain earlier attempt: a promotion of {art} {ver} to {env} started and has no recorded outcome (the process may have died part-way). Check the real state of {env}, then run "
+                   "promote again with --attempt-checked to record that a person checked it")
+    elif st == "promoted":
+        why.append(f"Already promoted: {art} {ver} is recorded as promoted to {env}. Run the rollback step first if it must be done again")
     chain = env_path(f)
     if env in chain:
         earlier = [e for e in chain[:chain.index(env)] if e not in promoted_envs((lock or {}).get("ref") or clean(f.get("Artifact", "")))]
@@ -667,7 +699,7 @@ def authorized(briefs):
     return p.exists() and MANAGER in baseline.signed_roles(briefs, p.name, baseline.sha256(p))
 
 
-def run_promote(repo=None, dry_run=False):
+def run_promote(repo=None, dry_run=False, checked=False):
     """With dry_run the same checks run and the same command list is shown, but no authorization is asked, no promotion command runs and nothing is recorded."""
     briefs, repo = HERE / "briefs", pathlib.Path(repo or ".").resolve()
     try:
@@ -676,6 +708,12 @@ def run_promote(repo=None, dry_run=False):
         if not dry_run:
             raise
         return print("DRY RUN: nothing was run, authorized or recorded.\nPromotion would be refused:\n  " + str(stop).replace("\n", "\n  "))
+    if checked and not dry_run:
+        f0, lk = fields(briefs), json.loads(lock_path(briefs).read_text()) if lock_path(briefs).exists() else {}
+        art0, env0, ver0 = lk.get("ref") or clean(f0.get("Artifact", "")), clean(f0.get("Target environment", "")), clean(f0.get("Version", ""))
+        if attempt_state(art0, env0, ver0) == "open":
+            log_attempt("cleared", art0, env0, version=ver0, by=core.approver(), note="a person checked the target after an attempt with no recorded outcome")
+            print(f"Recorded: {core.approver()} checked {env0}; the unfinished attempt no longer blocks a new one.")
     why = promotion_refusals(briefs, repo)
     if why and not dry_run:
         sys.exit("Promotion refused (re-checked now, not taken from the readiness report):\n  " + "\n  ".join(why))
@@ -702,12 +740,15 @@ def run_promote(repo=None, dry_run=False):
         auth_path(briefs).write_text(json.dumps(dict(env=env, version=version, plan_sha256=plan_hash, artifact=artifact, artifact_sha256=lock.get("sha256", ""),
                                                      commands=[scrub(c) for c in cmds], at=datetime.now(timezone.utc).isoformat(timespec="seconds")), indent=1))
         baseline.log_approval(briefs, "promote-authorization", auth_path(briefs), MANAGER)
+        log_attempt("started", artifact, env, version=version, plan_sha256=plan_hash)
         for c in cmds:
             res.append(run_cmd(c, repo))
             print(f"  {'PASS' if res[-1]['rc'] == 0 else 'FAIL'}: {res[-1]['cmd']}")
             if res[-1]["rc"] != 0:
                 break  # never continue past a failed step
     done = go and len(res) == len(cmds) and all(r["rc"] == 0 for r in res)
+    if go:
+        log_attempt("finished", artifact, env, version=version, ok=bool(done), steps=f"{len(res)} of {len(cmds)}")
     if done:
         with (HERE / "promotions.jsonl").open("a") as fh:
             fh.write(json.dumps(dict(env=env, artifact=artifact, version=version, ok=True, at=datetime.now(timezone.utc).isoformat(timespec="seconds"))) + "\n")
@@ -793,6 +834,8 @@ def run_rollback(manual=False, repo=None):
             break
     after, tries = [], 0
     if go and len(res) == len(cmds) and all(r["rc"] == 0 for r in res):
+        fr, lk = fields(briefs), json.loads(lock_path(briefs).read_text()) if lock_path(briefs).exists() else {}
+        cmds and log_attempt("rolled_back", lk.get("ref") or clean(fr.get("Artifact", "")), clean(fr.get("Target environment", "")), version=clean(fr.get("Version", "")), how=how)  # a later promotion of the same artifact is allowed again
         win = re.search(r"(?i)Window:\s*\d+ samples? every (\d+) ?s", C.section(plan, "Monitoring window"))
         gap = min(int(win.group(1)), 30) if win else 5
         while tries < RECOVERY_TRIES:  # a restarted service needs a moment before it answers, so a failing check is retried before recovery is called incomplete
@@ -856,7 +899,7 @@ def run_close():
 if __name__ == "__main__":
     args = sys.argv[1:]
     repo, manual, aws_file = None, "--manual" in args, None
-    args = [a for a in args if a not in ("--manual", "--dry-run")]
+    args = [a for a in args if a not in ("--manual", "--dry-run", "--attempt-checked")]
     for flag in ("--profile", "--aws-profile"):  # the same option; --aws-profile is the older name
         if flag in args:
             i = args.index(flag)
@@ -870,6 +913,6 @@ if __name__ == "__main__":
     if cmd not in STEPS:
         sys.exit(__doc__ + "Steps: " + ", ".join(STEPS))
     with core.traced("release", cmd, files):
-        runs = dict(readiness=lambda: run_readiness(repo), close=run_close, provenance=lambda: run_provenance(repo), config=lambda: run_config(repo), promote=lambda: run_promote(repo, "--dry-run" in sys.argv),
+        runs = dict(readiness=lambda: run_readiness(repo), close=run_close, provenance=lambda: run_provenance(repo), config=lambda: run_config(repo), promote=lambda: run_promote(repo, "--dry-run" in sys.argv, "--attempt-checked" in sys.argv),
                     monitor=lambda: run_monitor(repo), rollback=lambda: run_rollback(manual, repo))
         runs[cmd]() if cmd in runs else run_step(cmd, files, repo, aws_file)

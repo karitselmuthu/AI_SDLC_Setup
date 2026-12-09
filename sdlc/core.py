@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -61,10 +62,17 @@ def runs_log():
     return pathlib.Path(f) if f else usage_log().parent / "runs.jsonl"
 
 
+def corr():
+    """The id that ties every record of one piece of work together across stages: SDLC_CORRELATION_ID, else the name of the project folder (the web page's project id)."""
+    return os.environ.get("SDLC_CORRELATION_ID") or (pathlib.Path(os.environ["SDLC_WORKSPACE"]).name if os.environ.get("SDLC_WORKSPACE") else "")
+
+
 def trace(event, **data):
     if not RUN:
         return
     row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), run=RUN["id"], agent=RUN["agent"], step=RUN["step"], event=event, **data)
+    if c := corr():
+        row["corr"] = c
     try:
         with open(runs_log(), "a") as f:
             f.write(json.dumps(row) + "\n")
@@ -138,6 +146,10 @@ class traced:
         SPENT.update(usd=0.0, calls=0)
         SUB.update(depth=0, n=0, usd=0.0)
         RUN.update(id=uuid.uuid4().hex[:12], agent=self.agent, step=self.step, t0=time.time(), unmet=[])
+        try:  # a stop (SIGTERM) ends the run through the normal exit path, so it is recorded as stopped instead of vanishing; SIGKILL cannot be caught
+            self.old = signal.signal(signal.SIGTERM, lambda *_: sys.exit("killed (SIGTERM)"))
+        except ValueError:
+            self.old = None  # not the main thread
         flags = flagged(self.files)
         trace("start", prompt_version=prompt_version(self.agent), model=os.environ.get(f"SDLC_MODEL_{self.agent.upper()}") or os.environ.get("SDLC_MODEL") or "default",
               limits=dict(usd=run_budget(self.agent), calls=int(os.environ.get("SDLC_RUN_MAX_CALLS") or RUN_MAX_CALLS), call_timeout=CALL_TIMEOUT), inputs=[describe_input(f) for f in self.files], instruction_like_lines=len(flags), examples=flags[:3], argv=sys.argv[1:])
@@ -152,6 +164,8 @@ class traced:
             outcome = f"error: {kind.__name__}: {str(exc)[:200]}"
         trace("end", outcome=outcome, secs=round(time.time() - RUN["t0"], 1))
         RUN.clear()
+        if self.old is not None:
+            signal.signal(signal.SIGTERM, self.old)
         return False
 
 

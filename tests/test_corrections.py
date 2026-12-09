@@ -580,3 +580,19 @@ def test_a_draft_that_still_claims_to_be_approved_after_the_repair_is_unmet_and_
     out = capsys.readouterr().out
     assert "STILL WRONG after the repair pass" in out and "APPROVAL BLOCKED" in out and seen and seen[0].startswith("BLOCKED: checks not met")
     assert not (tmp_path / "briefs" / "approvals.log").exists()
+
+
+def test_a_stopped_run_is_recorded_as_killed_not_left_without_an_end(tmp_path, monkeypatch):
+    import os
+    import signal
+    monkeypatch.setenv("SDLC_WORKSPACE", str(tmp_path / "proj-1"))
+    (tmp_path / "proj-1").mkdir()
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        with core.traced("qa", "scope"):
+            os.kill(os.getpid(), signal.SIGTERM)
+    except SystemExit:
+        pass
+    rows = core.runs("qa", "scope")
+    assert rows[-1]["outcome"] == "stopped: killed (SIGTERM)" and rows[-1]["corr"] == "proj-1"  # every record carries the project id
+    assert signal.getsignal(signal.SIGTERM) == before  # the handler is put back

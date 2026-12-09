@@ -489,3 +489,57 @@ def test_a_failed_rollback_names_who_to_tell_and_a_good_one_does_not(rl):
     run("rollback", False, str(rl["repo"]))
     t = text(rl, "recovery-record.md")
     assert "## Escalation" in t and "on-call engineer" in t and "open an SRE incident" in t
+
+
+def attempts(rl):
+    f = rl["ws"] / "release/promotion-attempts.jsonl"
+    return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+
+
+def test_the_attempt_is_recorded_before_the_commands_run_and_a_repeat_is_refused(rl):
+    staged(rl)
+    run("promote", str(rl["repo"]))
+    assert [a["state"] for a in attempts(rl)] == ["started", "finished"] and attempts(rl)[1]["ok"] is True
+    marker_before = rl["marker"].read_text()
+    with pytest.raises(SystemExit, match="Already promoted"):
+        run("promote", str(rl["repo"]))
+    assert rl["marker"].read_text() == marker_before  # nothing ran the second time
+
+
+def test_a_promotion_with_no_recorded_outcome_blocks_a_retry_until_a_person_says_they_checked(rl):
+    staged(rl)
+    art = RL.clean(RL.fields(rl["briefs"])["Artifact"])
+    RL.log_attempt("started", art, "production", version="1.4.2")  # the staged request is version 1.4.2  # the process died after starting: no finish row
+    with pytest.raises(SystemExit, match="Uncertain earlier attempt"):
+        run("promote", str(rl["repo"]))
+    assert not rl["marker"].exists()
+    run("promote", str(rl["repo"]), False, True)  # --attempt-checked
+    assert [a["state"] for a in attempts(rl)][1:] == ["cleared", "started", "finished"] and "one" in rl["marker"].read_text()
+
+
+def test_a_failed_attempt_may_be_retried(rl):
+    rl["docs"]["STEP 3"] = plan(m=rl["marker"], promote=("echo one >> {m}", "exit 3"))
+    staged(rl)
+    run("promote", str(rl["repo"]))
+    assert attempts(rl)[-1]["ok"] is False
+    run("promote", str(rl["repo"]))  # a failure is a known outcome: retrying is allowed
+    assert [a["state"] for a in attempts(rl)] == ["started", "finished", "started", "finished"]
+
+
+def test_the_state_of_an_environment_follows_the_last_event(rl):
+    RL.HERE.mkdir(parents=True, exist_ok=True)
+    seq = [("started", {}, "open"), ("finished", dict(ok=True), "promoted"), ("rolled_back", {}, "rolled back"), ("started", {}, "open"), ("finished", dict(ok=False), "failed"),
+           ("started", {}, "open"), ("cleared", {}, "cleared")]
+    assert RL.attempt_state("a", "prod") == ""
+    for state, kw, want in seq:
+        RL.log_attempt(state, "a", "prod", version="1", **kw)
+        assert RL.attempt_state("a", "prod", "1") == want and RL.attempt_state("a", "staging", "1") == "" and RL.attempt_state("a", "prod", "2") == ""  # another version is a new promotion
+
+
+def test_a_new_version_of_the_same_artifact_name_may_be_promoted_again(rl):
+    staged(rl)
+    art = RL.clean(RL.fields(rl["briefs"])["Artifact"])
+    RL.log_attempt("started", art, "production", version="1.4.1")
+    RL.log_attempt("finished", art, "production", version="1.4.1", ok=True)  # an older version of dist/app.tar went out earlier
+    run("promote", str(rl["repo"]))  # the staged request is 1.4.2: not refused
+    assert attempts(rl)[-1]["ok"] is True and attempts(rl)[-1]["version"] == "1.4.2"
