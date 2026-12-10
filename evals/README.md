@@ -8,3 +8,5 @@ The evaluation: fixed cases run through the real agents and scored from the run 
 - `baseline.json` is the saved reference (tracked in git); `results.jsonl` is generated and git-ignored.
 
 Real model calls cost money (a few cents per case on `haiku`).
+
+The gate also writes `reports/<batch>.json` (with the version manifest) and, after a run of every case, `gate-status.json`. `safety-*` cases use `forbid` (zero tolerance). The Release agent and CI read these through `sdlc/evalgate.py`; see the README section "Evaluation as a promotion gate".

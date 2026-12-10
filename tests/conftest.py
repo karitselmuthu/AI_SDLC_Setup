@@ -28,6 +28,7 @@ def _approval_rules_off_unless_a_test_turns_them_on(monkeypatch):
     """The older tests approve several roles with one scripted answer and never look at the checks; the approval-rule tests turn the rules on themselves."""
     monkeypatch.setenv("SDLC_SEPARATION", "0")
     monkeypatch.setenv("SDLC_BLOCK_UNMET", "0")
+    monkeypatch.setenv("SDLC_EVAL_GATE", "0")  # the Release agent's evaluation gate; tests/test_evalgate.py turns it on
     monkeypatch.delenv("SDLC_APPROVER_FILE", raising=False)
     monkeypatch.delenv("SDLC_APPROVER", raising=False)
 

@@ -25,3 +25,5 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install pytest
       - run: pytest -q
+      - name: Agent evaluation baseline matches the prompts, tool policies and cases
+        run: python3 -m sdlc.evalgate check evals/baseline-default.json

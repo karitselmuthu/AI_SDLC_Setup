@@ -27,7 +27,7 @@ HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "release" if os.environ.get(
 PROMPTS = CODE.parent.parent / "docs" / "release"
 sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script
 
-from sdlc import audit  # noqa: E402
+from sdlc import audit, evalgate  # noqa: E402
 from sdlc import core  # noqa: E402
 from sdlc.core import ask, flagged, false_approval, approve  # noqa: E402
 from agents.architect import baseline  # noqa: E402
@@ -283,6 +283,9 @@ def gates(briefs):
     if st == "OK" and n and int(n.group(1)):
         st, why = waiver_state(text, int(n.group(1)))
     add("Code review complete, no open high-risk finding", st, why or "review report approved, none routed", "resolve the findings and re-run the review")
+    if os.environ.get("SDLC_EVAL_GATE", "1") != "0":  # the agents' prompts, tool policies and model must be the ones the evaluation gate passed
+        st, why, need = evalgate.release_gate()
+        add("Agent evaluation current and passing", st, why, need)
     text, st, why = sibling("qa", Q, "qa-recommendation.md")
     if st == "OK" and "Not ready for the release decision" in text:
         st, why = "UNMET", "QA recommends: not ready for the release decision"

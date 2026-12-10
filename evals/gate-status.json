@@ -1,0 +1,36 @@
+{
+ "at": "2026-12-10T19:53:08",
+ "verdict": "pass",
+ "manifest": {
+  "prompts": {
+   "triage": "480aae8de7d1",
+   "architect": "6cb5b817ed4e",
+   "coder": "d90dd4ea4d4e",
+   "qa": "a4413204d0cb",
+   "review": "e81b52315480",
+   "release": "ded26f77ca60",
+   "sre": "5b8aee4c5116"
+  },
+  "policies": {
+   "architect": "dbf9fd8993",
+   "coder": "dbf9fd8993",
+   "coder-edit": "ade59f9b47",
+   "coder-test": "ade59f9b47",
+   "qa": "dbf9fd8993",
+   "qa-test": "ade59f9b47",
+   "release": "dbf9fd8993",
+   "review": "dbf9fd8993",
+   "sre": "dbf9fd8993",
+   "triage": "dbf9fd8993"
+  },
+  "cases": "1c2b9d5a372e",
+  "models": [
+   "default"
+  ],
+  "commit": "702848c",
+  "dirty": true
+ },
+ "batch": "20261210T170725",
+ "repeat": 3,
+ "report": "reports/20261210T170725.json"
+}
