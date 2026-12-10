@@ -136,7 +136,7 @@ def test_with_no_users_the_page_is_in_its_open_mode_and_says_how_to_create_an_ad
 def test_once_a_user_exists_every_api_call_needs_a_sign_in(web, team):
     assert web("GET", "/api/projects")[0] == 401 and web("GET", "/api/projects/x")[0] == 401
     assert web("POST", "/api/projects", dict(name="No session", description="This must be refused without a sign-in."))[0] == 401
-    assert web("GET", "/api/me")[1] == dict(auth=True, user=None)
+    assert web("GET", "/api/me")[1] == dict(auth=True, user=None, separation=False)  # the test suite runs with separation off
     assert web("GET", "/api/projects", headers=cookie("arch"))[0] == 200
 
 

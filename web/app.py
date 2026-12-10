@@ -497,7 +497,7 @@ def me(user):
     """Who the page is talking to. While no user exists the page is in its older open mode and says how to create the first administrator."""
     if not users.exists():
         return dict(auth=False, setup="No users exist, so anyone who can open this page can do everything. Create an administrator: python3 web/users.py add NAME --admin")
-    return dict(auth=True, user=dict(users.public(user), label=users.label(user)) if user else None)
+    return dict(auth=True, user=dict(users.public(user), label=users.label(user)) if user else None, separation=os.environ.get("SDLC_SEPARATION", "1") != "0")
 
 
 def audit_view(q, limit=500):

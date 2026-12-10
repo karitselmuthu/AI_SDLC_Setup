@@ -124,8 +124,10 @@ details[open]>summary::before{transform:rotate(90deg)}
 .stp .sub{font-size:11px;color:var(--mute)}
 .stp.sel .lbl{color:var(--accent)}
 
+body.sepoff #sepBanner{display:block!important}
 /* ---------- run-everything bar ---------- */
-#everyCard{display:flex;align-items:center;gap:12px;background:var(--accentSoft);border-color:transparent}
+#everyCard{background:var(--accentSoft);border-color:transparent}
+#everyCard>summary{cursor:pointer;font-weight:600}
 
 /* ---------- needs-you ---------- */
 .card.need{border:1px solid var(--warnLine);border-left:5px solid var(--warnLine);box-shadow:0 0 0 4px var(--warnbg)}
@@ -211,6 +213,7 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
 </style>
 </head>
 <body>
+<div id="sepBanner" role="alert" style="display:none;background:var(--bad,#b3261e);color:#fff;padding:6px 14px;font-weight:600;text-align:center">Separation of duties is OFF: one person can sign every role of a step (SDLC_SEPARATION=0). Every bypass is recorded in the audit log. Use this for a solo test run only.</div>
 <header class="topbar">
   <div class="brand"><span class="logo">AI</span>AI SDLC Tracker</div>
   <span class="hint">Nothing is approved until a person approves it.</span>
@@ -300,13 +303,13 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
     <div class="overall" id="povr"></div>
   </div>
   <div class="card stepper" id="stepper" aria-label="Pipeline overview"></div>
-  <div class="card" id="everyCard" style="display:block">
+  <details class="card" id="everyCard"><summary>Run everything: full run or choose agents</summary>
     <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center"><label style="display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0"><input type="radio" name="runMode" value="full" checked> Full run</label><label style="display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0"><input type="radio" name="runMode" value="choose"> Choose agents</label><span id="agentPick" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"></span></div>
     <div id="inputsPanel" style="margin:10px 0;width:100%;text-align:left"></div>
     <div style="display:flex;gap:10px;align-items:center"><button class="primary" id="everyBtn" title="Starts each chosen agent in order as the one before is approved. It pauses for every approval and for anything a person must supply, and it never starts a promotion.">▶ Run</button><span class="muted grow" id="everyNote"></span></div>
     <div class="muted" id="runCost" style="margin-top:6px"></div>
     <div id="selCost" style="margin-top:8px"></div>
-  </div>
+  </details>
   <div id="note"></div>
   <div id="needs" aria-live="polite"></div>
   <div id="banner" aria-live="polite"></div>
@@ -359,7 +362,7 @@ async function boot(){try{me=await api("GET","/api/me")}catch(e){return}
  const who=$("whoBox");who.replaceChildren();
  if(!me.auth){who.append(h("span",{class:"muted",title:me.setup,style:"color:var(--warn)"},"Open mode: no users yet."),h("button",{class:"ghost sm",onclick:()=>{$("suErr").textContent="";$("setupDlg").showModal()}},"Set up the first administrator"));return}
  if(!me.user){showLogin();return}
- document.body.classList.toggle("agentuser",me.user.kind!=="admin");document.body.classList.toggle("viewer",me.user.kind==="viewer");if(me.user.kind!=="admin"&&location.hash==="#new")showHome();
+ document.body.classList.toggle("sepoff",me.separation===false);document.body.classList.toggle("agentuser",me.user.kind!=="admin");document.body.classList.toggle("viewer",me.user.kind==="viewer");if(me.user.kind!=="admin"&&location.hash==="#new")showHome();
  if(me.user.must_change){showPw(true);return}
  who.append(h("span",{},"Signed in as ",h("b",{},me.user.name)," · ",me.user.label,...((me.user.acting_for||[]).length?[h("span",{style:"color:var(--warn)",title:"Active delegations to you"}," · acting for "+me.user.acting_for.join(", "))]:[])),...(me.user.kind==="viewer"?[]:[h("button",{class:"ghost sm",id:"delegBtn",title:"Hand your approvals to another approver for a while, or see who acts for you",onclick:openDeleg},"Delegation")]),...(me.user.kind==="admin"?[h("button",{class:"ghost sm",id:"usersBtn",onclick:openUsers},"Users"),h("button",{class:"ghost sm",id:"auditBtn",onclick:openAudit},"Audit")]:[]),h("button",{class:"ghost sm",onclick:()=>showPw(false)},"Change password"),
   h("button",{class:"ghost sm",title:"Ends every session of yours, on every browser",onclick:async()=>{try{await api("POST","/api/logout-all",{})}catch(_){}location.reload()}},"Sign out everywhere"),h("button",{class:"ghost sm",onclick:async()=>{try{await api("POST","/api/logout",{})}catch(_){}location.reload()}},"Sign out"))}
@@ -479,7 +482,9 @@ $("mkClone").onclick=setup(()=>({clone_url:$("gUrl").value}));$("mkReadme").oncl
 $("saveSet").onclick=async()=>{$("sErr").textContent="";try{await api("POST",`/api/projects/${cur}/settings`,{repo:$("sRepo").value,ticket_text:$("sTicket").value,checks:$("sChecks").value.split("\n"),qa_container:$("sQaCont").checked,actions:$("sActions").value.split("\n"),budget_usd:$("sBudget").value,not_needed:[...($("sNoBacklog").checked?["triage"]:[]),...($("sNoSre").checked?["sre"]:[])]});toast("Settings saved.","ok");await refresh()}catch(e){$("sErr").textContent=e.message}};
 function fillSetup(){if(!view||setupFor===cur)return;setupFor=cur;const p=view.project;$("sRepo").value=p.repo||"";$("sChecks").value=(p.checks||[]).join("\n");$("sQaCont").checked=!!p.qa_container;$("sBudget").value=p.budget_usd||"";$("sNoBacklog").checked=(p.not_needed||[]).includes("triage");$("sNoSre").checked=(p.not_needed||[]).includes("sre");$("sActions").value=(p.actions||[]).join("\n");$("sTicket").placeholder=p.ticket?"A ticket is saved. Paste new text to replace it.":"Paste the approved ticket here.";
  $("docs").replaceChildren(...(p.docs.length?p.docs.map(d=>h("div",{},d.name+" ",h("span",{class:"pill"},({aws:"AWS profile",waiver:"dispositions and waivers",issues:"issues for work intake",meeting:"meeting notes",release:"release request",sre:"SRE service document",evidence:"SRE evidence",incident:"SRE incident note",recovery:"SRE recovery evidence",policy:"SRE policy",allowlist:"SRE allowlist"})[d.kind]||"source"))):["No documents yet."]))}
-async function refresh(){if(!cur)return;try{view=await api("GET","/api/projects/"+cur)}catch(e){return}render()}
+// the page redraws every 2 s; a redraw replaces the input fields, so a half-typed date or reason was lost. Do not redraw while the cursor is in a text, date or select field of the project view.
+function editing(){const a=document.activeElement;return !!a&&(a.tagName==="TEXTAREA"||a.tagName==="SELECT"||(a.tagName==="INPUT"&&!["radio","checkbox","button","submit"].includes(a.type)))&&!!a.closest("#pipeline,#needs,#handoff,#setup")}
+async function refresh(){if(!cur||editing())return;try{view=await api("GET","/api/projects/"+cur)}catch(e){return}render()}
 function render(){const p=view.project;const pending=!!(view.run&&view.run.pending);document.title=(pending?"● Needs you · ":"")+"AI SDLC Tracker";$("pname").textContent=p.name;$("hideBtn").textContent=p.hidden?"Show this project again":"Hide project";$("pdesc").textContent=p.description;fillSetup();
  $("hdrStatus").textContent=pending?"● Needs you: "+view.run.pending.role:"";
  $("note").replaceChildren(...(p.note?[h("div",{class:"card",style:"border-color:var(--warnLine);border-left:5px solid var(--warnLine)"},h("b",{},"Please read: "),p.note)]:[]));
@@ -500,6 +505,7 @@ function waiverBar(el){const w=view.waivers||[];if(!w.length)return;
  el.append(h("div",{style:"margin-top:14px"},h("b",{},"Active waivers"),...w.map(x=>h("div",{class:"roles",style:x.state==="expired"?"color:var(--bad)":x.state==="expiring"?"color:var(--warn)":""},
   `${x.finding} (${x.severity}): ${x.state==="expired"?`EXPIRED on ${x.expires}`:x.state==="expiring"?`expires ${x.expires}, ${x.days_left} day(s) left`:`valid until ${x.expires}`}${x.counts?"":" (does not count now: the record is not approved or the report changed)"}`))))}
 function reworkBar(el){el.insertBefore(h("div",{class:"row",style:"margin:4px 0 8px"},h("button",{class:"sm",onclick:async()=>{try{const r=await api("POST",`/api/projects/${cur}/rework`,{});toast(`Round ${r.round}: ${r.items} open finding(s) written for the Coder (${r.file}). Re-run the Coder steps to address them.`,"ok",9000);await refresh()}catch(e){toast(e.message,"error")}}},"↩ Send open findings back to Coding"),h("span",{class:"muted"},"QA defects not yet fixed and Review findings nobody has decided become the Coder's rework input (at most 3 rounds).")),el.children[1])}
+let dispOpen=null; // null: open while a finding is undecided, closed once all are decided; a click on the title overrides it
 function dispForm(el){const rt=view.routed||[];waiverBar(el);if(!rt.length)return;const prev={...Object.fromEntries((view.dispositions||[]).map(d=>[d.finding,d])),...dispDraft};
  const rows=rt.map(f=>{const p=prev[f.id]||{};const sel=h("select",{style:"max-width:320px"},...[["","No decision yet"],["fix","Fix (re-run the review after)"],["defer","Defer"],["waive","Waive (temporary risk acceptance)"]].map(([v,t])=>h("option",{value:v,...(p.decision===v?{selected:true}:{})},t)));
   const why=h("textarea",{style:"min-height:44px;margin-top:6px",placeholder:"Why (at least 12 words): what makes this acceptable or when it will be fixed"},p.reason||"");const exp=h("input",{type:"date",value:p.expires||"",title:"Waivers only: when the waiver ends",style:"max-width:180px"});
@@ -507,7 +513,9 @@ function dispForm(el){const rt=view.routed||[];waiverBar(el);if(!rt.length)retur
   return {f,sel,why,exp,node:h("div",{style:"border-top:1px solid var(--line);padding:10px 0"},h("div",{style:"margin-bottom:6px"},h("b",{},`${f.id} (${f.severity})`)," ",h("span",{class:"muted"},f.text)),h("div",{class:"row"},sel,exp),why)}});
  const err=h("span",{class:"err"});const save=h("button",{class:"primary",onclick:async()=>{err.textContent="";try{const r=await api("POST",`/api/projects/${cur}/dispositions`,{entries:rows.map(x=>({finding:x.f.id,decision:x.sel.value,reason:x.why.value,expires:x.exp.value}))});
   dispDraft={};err.style.color="var(--ok)";err.textContent=`Saved ${r.saved} decision(s)${r.undecided.length?`; still undecided: ${r.undecided.join(", ")}`:""}. Now run "Disposition of Critical and High findings".`;await refresh()}catch(e){err.style.color="";err.textContent=e.message}}},"Save decisions");
- el.append(h("div",{class:"panel",style:"margin-top:14px"},h("b",{},"Decisions on Critical and High findings (tech lead)"),h("div",{class:"muted"},"Only a fix removes a finding. A waiver ends on its date (High: 30 days at most, Critical: 14) and a Critical waiver also needs the Release manager's approval when you run the step."),...rows.map(x=>x.node),h("div",{class:"row",style:"margin-top:8px"},save,err)))}
+ const decided=rt.filter(f=>(view.dispositions||[]).some(d=>d.finding===f.id&&d.decision)).length;
+ const det=h("details",{class:"panel",style:"margin-top:14px"},h("summary",{style:"cursor:pointer;font-weight:600"},`Decisions on Critical and High findings (tech lead): ${decided} of ${rt.length} decided`+(decided===rt.length?" (click to open)":" (needs you)")),h("div",{class:"muted"},"Only a fix removes a finding. A waiver ends on its date (High: 30 days at most, Critical: 14) and a Critical waiver also needs the Release manager's approval when you run the step."),...rows.map(x=>x.node),h("div",{class:"row",style:"margin-top:8px"},save,err));
+ det.open=dispOpen!==null?dispOpen:decided<rt.length;det.ontoggle=()=>{dispOpen=det.open};el.append(det)}
 function useLine(a){return a?`Model use so far: ${a.calls} call${a.calls===1?"":"s"}, ${fmt(a.tokens_in)} tokens in, ${fmt(a.tokens_out)} out, $${a.usd.toFixed(2)}`:"No model calls yet"}
 const AG=["triage","architect","coder","qa","review","release","sre"];
 function drawInputs(){const inp=view.inputs,sel=inp.selection;document.querySelector(`input[name=runMode][value=${sel?"choose":"full"}]`).checked=true;
@@ -522,6 +530,7 @@ function drawSelCost(){const u=view.usage,ags=view.inputs.agents.map(a=>a.agent)
  $("selCost").replaceChildren(h("div",{class:"muted",style:"margin-bottom:4px"},(view.inputs.selection?"Cost of the selected agents":"Cost of each agent in the full run")+" (all runs so far; the USD figure is the claude CLI's estimate)"),
   h("table",{class:"usage"},h("tr",{},...["Agent","Calls","Tokens in","Tokens out","USD","Seconds"].map(x=>h("th",{},x))),...ags.map(g=>row(TITLES[g],u.agents[g]||z)),row("Total",tot,true)))}
 function drawEvery(busy){drawInputs();drawSelCost();const rc=view.run_cost;$("runCost").textContent=rc?`Cost for this run: ${rc.calls} call${rc.calls===1?"":"s"}, ${fmt(rc.tokens_in)} tokens in, ${fmt(rc.tokens_out)} out, $${rc.usd.toFixed(3)}${busy?" so far":""}`:"";const b=view.inputs.blocking;$("everyBtn").disabled=!!busy||b.length>0;if(b.length&&!busy){$("everyNote").textContent="Cannot start yet. Missing: "+b.join("; ");return}$("everyNote").textContent=view.everything===null||view.everything===undefined?"Runs each stage in order, pauses for every approval, and stops before any promotion.":(view.everything||(busy?"Running: each step starts when the one before is approved.":"Runs each stage in order, pauses for every approval, and stops before any promotion."))}
+{const ec=$("everyCard");ec.open=localStorage.getItem("everyOpen")==="1";ec.ontoggle=()=>localStorage.setItem("everyOpen",ec.open?"1":"0")}
 $("everyBtn").onclick=async()=>{try{await api("POST",`/api/projects/${cur}/run-everything`,{});await refresh()}catch(e){toast(e.message,"error")}};
 function drawRecords(){const rs=view.records||[];$("recSum").textContent=rs.length?`Run records: ${rs.length} recent step run${rs.length===1?"":"s"}, ${rs.filter(r=>r.completion&&!r.completion.met).length} with unmet checks`:"Run records: none yet";
  const st=r=>r.outcome==="completed"?"completed":r.outcome;
@@ -624,9 +633,11 @@ function handoffCard(){const hd=view.handoff,el=$("handoff");if(!hd){el.replaceC
  const name=h("input",{placeholder:"Your name"}),dec=h("select",{},h("option",{value:"approve"},"Approve merging"),h("option",{value:"changes"},"Request changes"),h("option",{value:"reject"},"Reject")),why=h("textarea",{style:"min-height:60px;margin-top:8px",placeholder:hd.needs_reason.length?"Reason (required): "+hd.needs_reason.join(", "):"Reason (required for changes or reject)"}),err=h("div",{class:"err"});
  const send=async()=>{try{await api("POST",`/api/projects/${cur}/handoff-decision`,{name:name.value,decision:dec.value,reason:why.value});handKey="";toast("Decision recorded.","ok");await refresh()}catch(e){err.textContent=e.message}};
  const pkg=h("button",{class:"sm",onclick:()=>openDoc("coder",{label:"Handoff package",file:"handoff-package.md"})},"Read the handoff package");const diff=h("button",{class:"sm",onclick:()=>openDoc("coder",{label:"Diff",file:"change.diff"})},"Read the diff");
- el.replaceChildren(h("div",{class:"card",style:"border-left:5px solid var(--accent)"},h("h2",{},"Reviewer decision"),h("p",{class:"muted",style:"margin:0 0 8px"},"The agent prepared the evidence. The merge decision is the reviewer's. Nothing is merged by this page."),h("p",{style:"margin:0 0 10px"},hd.counts),
+ const last=hd.decisions.length?hd.decisions[hd.decisions.length-1]:null;
+ const card=h("details",{class:"card",style:"border-left:5px solid var(--accent)"},h("summary",{style:"cursor:pointer;font-weight:600"},"Reviewer decision"+(last?`: ${last.decision} by ${last.reviewer} (recorded; click to open)`:" (needs you)")),h("p",{class:"muted",style:"margin:8px 0 8px"},"The agent prepared the evidence. The merge decision is the reviewer's. Nothing is merged by this page."),h("p",{style:"margin:0 0 10px"},hd.counts),
   h("div",{class:"row"},pkg,diff),h("div",{class:"grid2",style:"margin-top:12px"},name,dec),why,h("div",{class:"row",style:"margin-top:8px"},h("button",{class:"primary",onclick:send,disabled:!hd.ready},"Record my decision")),err,
-  hd.decisions.length?h("div",{class:"muted",style:"margin-top:8px"},"Recorded: ",hd.decisions.map(d=>`${d.decision} by ${d.reviewer} (${d.time})`).join("; ")):""))}
+  hd.decisions.length?h("div",{class:"muted",style:"margin-top:8px"},"Recorded: ",hd.decisions.map(d=>`${d.decision} by ${d.reviewer} (${d.time})`).join("; ")):"");
+ card.open=!last;el.replaceChildren(card)}
 (async()=>{const items=await api("GET","/api/projects").catch(()=>[]);const want=location.hash.slice(1);
  if(items.find(p=>p.id===want))await select(want);else if(want==="new"||!items.length)showNew();else showHome()})();
 setInterval(()=>{refresh();if(!cur){listProjects();if(!$("home").hidden)drawInbox().catch(()=>{})}},2000);
