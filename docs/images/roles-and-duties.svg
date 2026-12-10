@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" color="#1b2430" viewBox="0 0 1120 612" role="img" aria-label="Three kinds of user, the signing roles per agent, and the rules that enforce separation of duties"><style>
+text{font-family:Helvetica,Arial,sans-serif}
+.b{fill:#ffffff;stroke:#b7c0c8;stroke-width:1.2}.model{fill:#dbe9f4;stroke:#1f5f8b;stroke-width:1.2}.gate{fill:#fbe7c6;stroke:#b9852b;stroke-width:1.6}
+.warn{fill:#fdf0d5;stroke:#b9852b;stroke-width:1.2;stroke-dasharray:5 3}.gap{fill:#f6dcdc;stroke:#b04a4a;stroke-width:1.4;stroke-dasharray:6 4}.ag{fill:#e3ece3;stroke:#b7c0c8;stroke-width:1.2}
+.band{fill:none;stroke:#b7c0c8;stroke-width:1;stroke-dasharray:2 4}.t{fill:#1b2430;font-weight:700}.s{fill:#4a5560;font-size:12px}.lab{fill:#4a5560;font-size:11px;letter-spacing:.04em;font-weight:700}
+.a{stroke:#1b2430;stroke-width:1.5}.dash{stroke-dasharray:5 4}</style><rect width="1120" height="612" fill="#ffffff"/><defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect x="10" y="10" width="1100" height="150" rx="8" class="band"/><text x="22" y="27" class="lab">WHO CAN SIGN IN  (web/users.py, scrypt-hashed passwords, 12 h sessions, 5 wrong tries lock a name for a minute)</text>
+<rect x="25" y="40" width="255" height="108" rx="6" class="b"/>
+<text x="152.5" y="59" text-anchor="middle" class="t" font-size="13">Administrator</text>
+<text x="152.5" y="78" text-anchor="middle" class="s">Everything on the page:</text>
+<text x="152.5" y="93" text-anchor="middle" class="s">create projects, run and stop</text>
+<text x="152.5" y="108" text-anchor="middle" class="s">steps, settings, users, audit.</text>
+<text x="152.5" y="123" text-anchor="middle" class="s">Last enabled admin can&#x27;t</text>
+<text x="152.5" y="138" text-anchor="middle" class="s">be disabled.</text>
+<rect x="295" y="40" width="255" height="108" rx="6" class="b"/>
+<text x="422.5" y="59" text-anchor="middle" class="t" font-size="13">Approver (agent user)</text>
+<text x="422.5" y="78" text-anchor="middle" class="s">Belongs to ONE agent.</text>
+<text x="422.5" y="93" text-anchor="middle" class="s">Approves or sends back that</text>
+<text x="422.5" y="108" text-anchor="middle" class="s">agent&#x27;s prompts only.</text>
+<text x="422.5" y="123" text-anchor="middle" class="s">Can be limited to named roles</text>
+<text x="422.5" y="138" text-anchor="middle" class="s">and named projects.</text>
+<rect x="565" y="40" width="255" height="108" rx="6" class="b"/>
+<text x="692.5" y="59" text-anchor="middle" class="t" font-size="13">Viewer</text>
+<text x="692.5" y="78" text-anchor="middle" class="s">Reads only. Never approves,</text>
+<text x="692.5" y="93" text-anchor="middle" class="s">runs or changes anything.</text>
+<text x="692.5" y="108" text-anchor="middle" class="s">Can be limited to named</text>
+<text x="692.5" y="123" text-anchor="middle" class="s">projects (others answer 404).</text>
+<rect x="835" y="40" width="255" height="108" rx="6" class="warn"/>
+<text x="962.5" y="59" text-anchor="middle" class="t" font-size="13">Operator token</text>
+<text x="962.5" y="78" text-anchor="middle" class="s">For scripts on this computer.</text>
+<text x="962.5" y="93" text-anchor="middle" class="s">Counts as an administrator.</text>
+<text x="962.5" y="108" text-anchor="middle" class="s">New one each server start;</text>
+<text x="962.5" y="123" text-anchor="middle" class="s">not left on disk once users</text>
+<text x="962.5" y="138" text-anchor="middle" class="s">exist (admin issues one).</text>
+<rect x="10" y="175" width="1100" height="292" rx="8" class="band"/><text x="22" y="192" class="lab">WHO SIGNS WHAT  (one prompt = one role; the role name is on the approval card)</text>
+<rect x="22" y="205" width="148" height="28" rx="6" class="ag"/><text x="96.0" y="224" text-anchor="middle" class="t" font-size="13">Work Intake</text>
+<rect x="22" y="240" width="148" height="39" rx="6" class="b"/>
+<text x="30" y="258" class="s">Product owner</text>
+<rect x="178" y="205" width="148" height="28" rx="6" class="ag"/><text x="252.0" y="224" text-anchor="middle" class="t" font-size="13">Architect</text>
+<rect x="178" y="240" width="148" height="141" rx="6" class="b"/>
+<text x="186" y="258" class="s">Account lead</text>
+<text x="186" y="275" class="s">Lead solution architect</text>
+<text x="186" y="292" class="s">Security reviewer</text>
+<text x="186" y="309" class="s">Compliance reviewer</text>
+<text x="186" y="326" class="s">Delivery lead</text>
+<text x="186" y="343" class="s">Finance reviewer</text>
+<text x="186" y="360" class="s">Legal reviewer</text>
+<rect x="334" y="205" width="148" height="28" rx="6" class="ag"/><text x="408.0" y="224" text-anchor="middle" class="t" font-size="13">Coder</text>
+<rect x="334" y="240" width="148" height="73" rx="6" class="b"/>
+<text x="342" y="258" class="s">Tech lead</text>
+<text x="342" y="275" class="s">Ticket owner</text>
+<text x="342" y="292" class="s">Reviewer</text>
+<rect x="490" y="205" width="148" height="28" rx="6" class="ag"/><text x="564.0" y="224" text-anchor="middle" class="t" font-size="13">QA</text>
+<rect x="490" y="240" width="148" height="73" rx="6" class="b"/>
+<text x="498" y="258" class="s">QA lead</text>
+<text x="498" y="275" class="s">Developer</text>
+<text x="498" y="292" class="s">Release owner</text>
+<rect x="646" y="205" width="148" height="28" rx="6" class="ag"/><text x="720.0" y="224" text-anchor="middle" class="t" font-size="13">Review</text>
+<rect x="646" y="240" width="148" height="90" rx="6" class="b"/>
+<text x="654" y="258" class="s">Senior reviewer</text>
+<text x="654" y="275" class="s">Tech lead (disposition of</text>
+<text x="654" y="292" class="s">Critical and High</text>
+<text x="654" y="309" class="s">findings)</text>
+<rect x="802" y="205" width="148" height="28" rx="6" class="ag"/><text x="876.0" y="224" text-anchor="middle" class="t" font-size="13">Release</text>
+<rect x="802" y="240" width="148" height="56" rx="6" class="b"/>
+<text x="810" y="258" class="s">Release Manager</text>
+<text x="810" y="275" class="s">Deployment operator</text>
+<rect x="958" y="205" width="148" height="28" rx="6" class="ag"/><text x="1032.0" y="224" text-anchor="middle" class="t" font-size="13">SRE</text>
+<rect x="958" y="240" width="148" height="73" rx="6" class="b"/>
+<text x="966" y="258" class="s">Service owner</text>
+<text x="966" y="275" class="s">On-call engineer</text>
+<text x="966" y="292" class="s">SRE lead</text>
+<text x="22" y="412" class="s">Agents never approve themselves. The Release agent never approves a production release; the Release Manager does.</text>
+<text x="22" y="430" class="s">An approver with no role limit may answer every role of their agent, but separation of duties then allows one role per person per step.</text>
+<text x="22" y="448" class="s">Nobody can approve a draft whose checks are unmet (the prompt is marked BLOCKED and can only be sent back).</text>
+<rect x="10" y="480" width="1100" height="120" rx="8" class="band"/><text x="22" y="497" class="lab">RULES THAT HOLD THE ROLES TOGETHER</text>
+<rect x="25" y="506" width="255" height="84" rx="6" class="b"/>
+<text x="152.5" y="525" text-anchor="middle" class="t" font-size="12">Separation of duties</text>
+<text x="152.5" y="544" text-anchor="middle" class="s">One person can&#x27;t sign two roles</text>
+<text x="152.5" y="559" text-anchor="middle" class="s">of one step; 3 tries, then the</text>
+<text x="152.5" y="574" text-anchor="middle" class="s">draft is sent back.</text>
+<rect x="295" y="506" width="255" height="84" rx="6" class="b"/>
+<text x="422.5" y="525" text-anchor="middle" class="t" font-size="12">Delegation and backup</text>
+<text x="422.5" y="544" text-anchor="middle" class="s">Approver hands approvals to one</text>
+<text x="422.5" y="559" text-anchor="middle" class="s">other until a date (max 30 days).</text>
+<text x="422.5" y="574" text-anchor="middle" class="s">Recorded &#x27;bob for alice&#x27;; not chained.</text>
+<rect x="565" y="506" width="255" height="84" rx="6" class="b"/>
+<text x="692.5" y="525" text-anchor="middle" class="t" font-size="12">Proof and record</text>
+<text x="692.5" y="544" text-anchor="middle" class="s">Name comes from the sign-in.</text>
+<text x="692.5" y="559" text-anchor="middle" class="s">Approvals bound to code and ticket</text>
+<text x="692.5" y="574" text-anchor="middle" class="s">hashes; changes make steps stale.</text>
+<rect x="835" y="506" width="255" height="84" rx="6" class="b"/>
+<text x="962.5" y="525" text-anchor="middle" class="t" font-size="12">Audit log</text>
+<text x="962.5" y="544" text-anchor="middle" class="s">Hash-chained, append-only. Shows edits</text>
+<text x="962.5" y="559" text-anchor="middle" class="s">or deletions in the middle.</text>
+<text x="962.5" y="574" text-anchor="middle" class="s">Admin-only page and CSV export.</text></svg>

@@ -95,6 +95,9 @@ The coverage checks are plain code, not prompts. For example, the design must tr
 ![Where each guardrail acts: the prompt, the limits around the model call, checks on the output, the human approval gate and the records, with which are enforced by code and which are only asked of the model.](docs/images/guardrails.png)
 *Five layers in run order. The first is only asked of the model; the rest are enforced by code or by a person.*
 
+![Where code is scanned: the injection pre-scan of inputs, the Coder's diff scanner, Review security, Release provenance and configuration checks and the SRE evidence scan; checks under every agent; and the scanners that are not built (dependency vulnerabilities, static analysis, container images, infrastructure-as-code policy, dynamic testing, SBOM and licence).](docs/images/scans-and-vulnerabilities.svg)
+*Scans and checks in run order, and the standard scanners this setup does not have. The built ones are plain code except Review security (a model, read-only).*
+
 - **Read-only architect.** The architect agent can read, search and open PDFs and images. It cannot edit files or run commands.
 - **Never invent.** Every template tells the agent to write "Not stated" instead of guessing. Values it proposes itself are marked "Proposed".
 - **Evidence or confirm.** Claims about the bidder are cited to a document or marked `[CONFIRM: ...]`. Expired or indicative quotes are never treated as confirmed.
@@ -195,6 +198,9 @@ Limit: a retried call for an agent that can write files (the Coder) may repeat e
 The **Metrics** button (every signed-in user; a person with a project list sees only those projects) opens a view computed from the run records (`runs.jsonl`): per agent and step the runs, errors, runs that finished with unmet checks, first drafts that passed, repairs, model calls, cost, and run time (median and 95th percentile), a runs-per-day trend, and a list of alerts. The button shows the number of alerts and refreshes every two minutes; `GET /api/metrics?days=N` returns the same data (1 to 90 days, default 7). Alerts are rules with limits you can change by environment variable: error rate over `SDLC_ALERT_FAIL_RATE` (0.2) or unmet-check rate over `SDLC_ALERT_UNMET_RATE` (0.3), each only with `SDLC_ALERT_MIN_RUNS` (5) or more runs; a step's 95th percentile run time over `SDLC_ALERT_P95_SECS` (600); one run over `SDLC_ALERT_RUN_USD` ($3) or a day over `SDLC_ALERT_DAY_USD` ($20); and, whatever the counts, any run stopped by its cost or call cap, a run with three or more failed or retried model calls, any tool call the CLI refused, and any refused subagent. "Alert" marks the serious ones (error rate, cap stop, daily spend), "watch" the rest. Limits: it reads only the run records, so a run that never started a record (a crash before the step opened) is not counted; times are the machine's local time; the alerts are shown on the page and are not sent by email or chat; there is no history of past alerts, only what the records show now.
 
 ### Users and permissions (web/users.py)
+
+![Users and roles: the three kinds of user and the operator token, the roles each agent asks for, and the rules that stop one person signing everything: separation of duties, delegation, proven names and the audit log.](docs/images/roles-and-duties.svg)
+*Who can sign in, and which role signs for each agent.*
 
 Three kinds of user. An **administrator** may do everything on the page, including managing users. A **viewer** only reads (see Roles, projects and viewers below). An **agent user** belongs to one agent (Work Intake, Architect, Coder, QA, Review, Release or SRE) and may **only approve or send back the prompts of that agent**. They can read everything on the page, and cannot create projects, run or stop steps, change settings or documents, skip a step, or see or change users. Every refusal is a clear 403 message.
 
@@ -583,6 +589,9 @@ A senior release manager for one approved artifact. It prepares and documents a 
 python agents/release/agent.py request REQUEST.md [PR.md QA.md ...]     # then readiness, plan, provenance, config, promote, monitor, rollback, close
 python agents/release/agent.py promote --repo PATH                      # the commands run in PATH; --repo is needed for steps 4 to 8 on the page
 ```
+
+![The Release agent's nine steps, the evidence it reads, the deployment strategies and when a promotion is blocked: production needs every gate, the Release Manager's yes is pinned to the plan and artifact hashes, and every gate is checked again at promotion.](docs/images/production-release.svg)
+*The nine steps and where a promotion stops. Blue steps use a model; the rest are plain code.*
 
 What the code enforces, not the prompt:
 

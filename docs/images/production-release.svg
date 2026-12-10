@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" color="#1b2430" viewBox="0 0 1120 700" role="img" aria-label="The nine Release steps, the evidence they read, the strategies, and when a promotion is blocked"><style>
+text{font-family:Helvetica,Arial,sans-serif}
+.b{fill:#ffffff;stroke:#b7c0c8;stroke-width:1.2}.model{fill:#dbe9f4;stroke:#1f5f8b;stroke-width:1.2}.gate{fill:#fbe7c6;stroke:#b9852b;stroke-width:1.6}
+.warn{fill:#fdf0d5;stroke:#b9852b;stroke-width:1.2;stroke-dasharray:5 3}.gap{fill:#f6dcdc;stroke:#b04a4a;stroke-width:1.4;stroke-dasharray:6 4}.ag{fill:#e3ece3;stroke:#b7c0c8;stroke-width:1.2}
+.band{fill:none;stroke:#b7c0c8;stroke-width:1;stroke-dasharray:2 4}.t{fill:#1b2430;font-weight:700}.s{fill:#4a5560;font-size:12px}.lab{fill:#4a5560;font-size:11px;letter-spacing:.04em;font-weight:700}
+.a{stroke:#1b2430;stroke-width:1.5}.dash{stroke-dasharray:5 4}</style><rect width="1120" height="700" fill="#ffffff"/><defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect x="10" y="10" width="1100" height="78" rx="8" class="band"/><text x="22" y="27" class="lab">EVIDENCE THE RELEASE READS (all must be approved and current, or the gate says MISSING / UNMET)</text>
+<rect x="22" y="40" width="205" height="34" rx="6" class="b"/><text x="124" y="62" text-anchor="middle" class="s" font-size="12">Review report + dispositions</text>
+<rect x="239" y="40" width="205" height="34" rx="6" class="b"/><text x="341" y="62" text-anchor="middle" class="s" font-size="12">QA recommendation + checks</text>
+<rect x="456" y="40" width="205" height="34" rx="6" class="b"/><text x="558" y="62" text-anchor="middle" class="s" font-size="12">Pull request record</text>
+<rect x="673" y="40" width="205" height="34" rx="6" class="b"/><text x="775" y="62" text-anchor="middle" class="s" font-size="12">Agent evaluation baseline (new)</text>
+<rect x="890" y="40" width="205" height="34" rx="6" class="b"/><text x="992" y="62" text-anchor="middle" class="s" font-size="12">Release request</text>
+<rect x="10" y="100" width="1100" height="300" rx="8" class="band"/><text x="22" y="117" class="lab">NINE STEPS  (blue = model drafts it, grey = plain code)</text>
+<rect x="24" y="128" width="195" height="74" rx="6" class="model"/><text x="121" y="148" text-anchor="middle" class="t" font-size="13">1 request</text>
+<text x="121" y="168" text-anchor="middle" class="s">Facts copied from the</text>
+<text x="121" y="183" text-anchor="middle" class="s">request; else Not stated</text>
+<line x1="221" y1="165" x2="239" y2="165" class="a" marker-end="url(#ar)"/>
+<rect x="241" y="128" width="195" height="74" rx="6" class="b"/><text x="338" y="148" text-anchor="middle" class="t" font-size="13">2 readiness</text>
+<text x="338" y="168" text-anchor="middle" class="s">Gates; MISSING vs</text>
+<text x="338" y="183" text-anchor="middle" class="s">UNMET told apart</text>
+<line x1="438" y1="165" x2="456" y2="165" class="a" marker-end="url(#ar)"/>
+<rect x="458" y="128" width="195" height="74" rx="6" class="model"/><text x="555" y="148" text-anchor="middle" class="t" font-size="13">3 plan</text>
+<text x="555" y="168" text-anchor="middle" class="s">Strategy, commands,</text>
+<text x="555" y="183" text-anchor="middle" class="s">health + rollback limits</text>
+<line x1="655" y1="165" x2="673" y2="165" class="a" marker-end="url(#ar)"/>
+<rect x="675" y="128" width="195" height="74" rx="6" class="b"/><text x="772" y="148" text-anchor="middle" class="t" font-size="13">4 provenance</text>
+<text x="772" y="168" text-anchor="middle" class="s">Hash vs declared</text>
+<text x="772" y="183" text-anchor="middle" class="s">checksum; lock candidate</text>
+<line x1="872" y1="165" x2="890" y2="165" class="a" marker-end="url(#ar)"/>
+<rect x="892" y="128" width="195" height="74" rx="6" class="b"/><text x="989" y="148" text-anchor="middle" class="t" font-size="13">5 config</text>
+<text x="989" y="168" text-anchor="middle" class="s">Config and secret names</text>
+<text x="989" y="183" text-anchor="middle" class="s">present (never values)</text>
+<rect x="241" y="285" width="195" height="74" rx="6" class="gate"/><text x="338" y="305" text-anchor="middle" class="t" font-size="13">6 promote</text>
+<text x="338" y="325" text-anchor="middle" class="s">Re-checks EVERY gate now;</text>
+<text x="338" y="340" text-anchor="middle" class="s">shows exact commands</text>
+<rect x="458" y="285" width="195" height="74" rx="6" class="b"/><text x="555" y="305" text-anchor="middle" class="t" font-size="13">7 monitor</text>
+<text x="555" y="325" text-anchor="middle" class="s">Samples health checks;</text>
+<text x="555" y="340" text-anchor="middle" class="s">pause / rollback limits</text>
+<rect x="675" y="285" width="195" height="74" rx="6" class="b"/><text x="772" y="305" text-anchor="middle" class="t" font-size="13">8 rollback</text>
+<text x="772" y="325" text-anchor="middle" class="s">Pre-approved commands,</text>
+<text x="772" y="340" text-anchor="middle" class="s">then health re-check</text>
+<rect x="892" y="285" width="195" height="74" rx="6" class="b"/><text x="989" y="305" text-anchor="middle" class="t" font-size="13">9 close</text>
+<text x="989" y="325" text-anchor="middle" class="s">Final version, approvals,</text>
+<text x="989" y="340" text-anchor="middle" class="s">outcome, follow-ups</text>
+<path d="M989 204 L989 246 L338 246 L338 283" class="a" fill="none" marker-end="url(#ar)"/>
+<line x1="438" y1="322" x2="456" y2="322" class="a" marker-end="url(#ar)"/>
+<line x1="655" y1="322" x2="673" y2="322" class="a" marker-end="url(#ar)"/>
+<line x1="872" y1="322" x2="890" y2="322" class="a" marker-end="url(#ar)"/>
+<path d="M555 361 L555 380 L772 380 L772 361" class="a dash" fill="none" marker-end="url(#ar)"/>
+<text x="576.5" y="394" text-anchor="middle" class="s">threshold reached, or a person orders it</text>
+<text x="352" y="272" class="s" font-size="12">Nothing runs until the Release Manager says yes, pinned to the plan hash and the artifact hash.</text>
+<rect x="10" y="412" width="1100" height="130" rx="8" class="band"/><text x="22" y="429" class="lab">STRATEGY AND ENVIRONMENTS  (the plan names one; code runs only what the approved plan lists)</text>
+<rect x="24" y="440" width="195" height="52" rx="6" class="b"/>
+<text x="121.5" y="459" text-anchor="middle" class="t" font-size="13">Rolling</text>
+<text x="121.5" y="478" text-anchor="middle" class="s">Replace in batches</text>
+<rect x="241" y="440" width="195" height="52" rx="6" class="b"/>
+<text x="338.5" y="459" text-anchor="middle" class="t" font-size="13">Canary</text>
+<text x="338.5" y="478" text-anchor="middle" class="s">Small share first</text>
+<rect x="458" y="440" width="195" height="52" rx="6" class="b"/>
+<text x="555.5" y="459" text-anchor="middle" class="t" font-size="13">Blue-green</text>
+<text x="555.5" y="478" text-anchor="middle" class="s">Switch whole stack</text>
+<rect x="675" y="440" width="195" height="52" rx="6" class="b"/>
+<text x="772.5" y="459" text-anchor="middle" class="t" font-size="13">Phased</text>
+<text x="772.5" y="478" text-anchor="middle" class="s">Environments in order</text>
+<rect x="892" y="440" width="195" height="52" rx="6" class="b"/>
+<text x="989.5" y="459" text-anchor="middle" class="t" font-size="13">Feature-flagged</text>
+<text x="989.5" y="478" text-anchor="middle" class="s">Ship dark, then flip</text>
+<text x="24" y="518" class="s">Environments in order, for example staging -> production. A missing earlier environment refuses the promotion. Production AWS commands run only under a named per-environment profile.</text>
+<text x="24" y="534" class="s">Generated by code from a profile: AWS Lambda (alias move) and local Docker. Every other target is commands written in the request and is not proven here.</text>
+<rect x="10" y="556" width="1100" height="134" rx="8" class="band"/><text x="22" y="573" class="lab">WHEN IT IS BLOCKED</text>
+<rect x="24" y="584" width="258" height="92" rx="6" class="gate"/>
+<text x="153.0" y="603" text-anchor="middle" class="t" font-size="13">Production</text>
+<text x="153.0" y="622" text-anchor="middle" class="s">Blocked until EVERY gate is met.</text>
+<rect x="295" y="584" width="258" height="92" rx="6" class="b"/>
+<text x="424.0" y="603" text-anchor="middle" class="t" font-size="13">Non-production</text>
+<text x="424.0" y="622" text-anchor="middle" class="s">Blocked only by identity, Release</text>
+<text x="424.0" y="637" text-anchor="middle" class="s">Manager, rollback criteria, target.</text>
+<rect x="566" y="584" width="258" height="92" rx="6" class="b"/>
+<text x="695.0" y="603" text-anchor="middle" class="t" font-size="13">Refused at promotion</text>
+<text x="695.0" y="622" text-anchor="middle" class="s">Artifact changed after provenance,</text>
+<text x="695.0" y="637" text-anchor="middle" class="s">failed config ref, edited approval,</text>
+<text x="695.0" y="652" text-anchor="middle" class="s">missing earlier environment.</text>
+<rect x="837" y="584" width="258" height="92" rx="6" class="b"/>
+<text x="966.0" y="603" text-anchor="middle" class="t" font-size="13">Failed promotion</text>
+<text x="966.0" y="622" text-anchor="middle" class="s">Never auto-rolled back: a person</text>
+<text x="966.0" y="637" text-anchor="middle" class="s">decides. Open attempts and already-</text>
+<text x="966.0" y="652" text-anchor="middle" class="s">promoted versions refuse a retry.</text></svg>

@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" color="#1b2430" viewBox="0 0 1120 760" role="img" aria-label="Where the setup scans for secrets, injection and unsafe code, and the scans it does not have"><style>
+text{font-family:Helvetica,Arial,sans-serif}
+.b{fill:#ffffff;stroke:#b7c0c8;stroke-width:1.2}.model{fill:#dbe9f4;stroke:#1f5f8b;stroke-width:1.2}.gate{fill:#fbe7c6;stroke:#b9852b;stroke-width:1.6}
+.warn{fill:#fdf0d5;stroke:#b9852b;stroke-width:1.2;stroke-dasharray:5 3}.gap{fill:#f6dcdc;stroke:#b04a4a;stroke-width:1.4;stroke-dasharray:6 4}.ag{fill:#e3ece3;stroke:#b7c0c8;stroke-width:1.2}
+.band{fill:none;stroke:#b7c0c8;stroke-width:1;stroke-dasharray:2 4}.t{fill:#1b2430;font-weight:700}.s{fill:#4a5560;font-size:12px}.lab{fill:#4a5560;font-size:11px;letter-spacing:.04em;font-weight:700}
+.a{stroke:#1b2430;stroke-width:1.5}.dash{stroke-dasharray:5 4}</style><rect width="1120" height="760" fill="#ffffff"/><defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect x="10" y="10" width="1100" height="250" rx="8" class="band"/><text x="22" y="27" class="lab">WHERE CODE IS SCANNED OR CHECKED, IN ORDER  (built; plain code unless it says model)</text>
+<rect x="22" y="40" width="200" height="130" rx="6" class="b"/>
+<text x="122.0" y="59" text-anchor="middle" class="t" font-size="13">Inputs</text>
+<text x="122.0" y="78" text-anchor="middle" class="s">Injection pre-scan of every</text>
+<text x="122.0" y="93" text-anchor="middle" class="s">source document (phrases,</text>
+<text x="122.0" y="108" text-anchor="middle" class="s">wider list); human approval</text>
+<text x="122.0" y="123" text-anchor="middle" class="s">sits outside the model.</text>
+<line x1="224" y1="105" x2="238" y2="105" class="a" marker-end="url(#ar)"/>
+<rect x="240" y="40" width="200" height="130" rx="6" class="b"/>
+<text x="340.0" y="59" text-anchor="middle" class="t" font-size="13">Coder step 7</text>
+<text x="340.0" y="78" text-anchor="middle" class="s">diffscan.py on ADDED lines:</text>
+<text x="340.0" y="93" text-anchor="middle" class="s">secrets, key blocks, .env/.pem,</text>
+<text x="340.0" y="108" text-anchor="middle" class="s">TLS off, shell=True, eval,</text>
+<text x="340.0" y="123" text-anchor="middle" class="s">0.0.0.0, debug, bare except,</text>
+<text x="340.0" y="138" text-anchor="middle" class="s">merge markers, leftovers.</text>
+<line x1="442" y1="105" x2="456" y2="105" class="a" marker-end="url(#ar)"/>
+<rect x="458" y="40" width="200" height="130" rx="6" class="b"/>
+<text x="558.0" y="59" text-anchor="middle" class="t" font-size="13">Review security</text>
+<text x="558.0" y="78" text-anchor="middle" class="s">Model, read-only tools:</text>
+<text x="558.0" y="93" text-anchor="middle" class="s">authorization, validation,</text>
+<text x="558.0" y="108" text-anchor="middle" class="s">secrets, sensitive data,</text>
+<text x="558.0" y="123" text-anchor="middle" class="s">logging. Every finding is</text>
+<text x="558.0" y="138" text-anchor="middle" class="s">re-verified in step 8.</text>
+<line x1="660" y1="105" x2="674" y2="105" class="a" marker-end="url(#ar)"/>
+<rect x="676" y="40" width="200" height="130" rx="6" class="b"/>
+<text x="776.0" y="59" text-anchor="middle" class="t" font-size="13">Release</text>
+<text x="776.0" y="78" text-anchor="middle" class="s">Provenance: artifact hash vs</text>
+<text x="776.0" y="93" text-anchor="middle" class="s">declared checksum. Config:</text>
+<text x="776.0" y="108" text-anchor="middle" class="s">secret names present, never</text>
+<text x="776.0" y="123" text-anchor="middle" class="s">values. Destructive plan</text>
+<text x="776.0" y="138" text-anchor="middle" class="s">commands are refused.</text>
+<line x1="878" y1="105" x2="892" y2="105" class="a" marker-end="url(#ar)"/>
+<rect x="894" y="40" width="200" height="130" rx="6" class="b"/>
+<text x="994.0" y="59" text-anchor="middle" class="t" font-size="13">Running (SRE)</text>
+<text x="994.0" y="78" text-anchor="middle" class="s">Logs, events and metrics are</text>
+<text x="994.0" y="93" text-anchor="middle" class="s">scanned for injected</text>
+<text x="994.0" y="108" text-anchor="middle" class="s">instructions before the</text>
+<text x="994.0" y="123" text-anchor="middle" class="s">model reads them. Remedies</text>
+<text x="994.0" y="138" text-anchor="middle" class="s">need a person&#x27;s yes.</text>
+<text x="22" y="198" class="s">Review also has an optional pilot (SDLC_REVIEW_SUBAGENTS=1, off by default): three analysts for security (injection, secrets and access, data and logging).</text>
+<text x="22" y="216" class="s">Dependency changes: a changed declaration without its lockfile is a Should fix, and the pull request must explain each dependency. Matched by line patterns only.</text>
+<text x="22" y="234" class="s">Portfolio scan (many repositories): reads source, CI, licence, dependency and lock files, and whether secrets look committed. A survey, not a vulnerability scan.</text>
+<rect x="10" y="272" width="1100" height="138" rx="8" class="band"/><text x="22" y="289" class="lab">RUNS UNDER EVERY AGENT  (cross-cutting)</text>
+<rect x="22" y="298" width="258" height="100" rx="6" class="b"/>
+<text x="151.0" y="317" text-anchor="middle" class="t" font-size="13">Secret masking</text>
+<text x="151.0" y="336" text-anchor="middle" class="s">sdlc/mask.py: key shapes, bearer</text>
+<text x="151.0" y="351" text-anchor="middle" class="s">tokens, NAME=value pairs are masked</text>
+<text x="151.0" y="366" text-anchor="middle" class="s">in run records, audit and reports.</text>
+<rect x="295" y="298" width="258" height="100" rx="6" class="b"/>
+<text x="424.0" y="317" text-anchor="middle" class="t" font-size="13">Least-privilege tools</text>
+<text x="424.0" y="336" text-anchor="middle" class="s">Allow-list per agent; Review and</text>
+<text x="424.0" y="351" text-anchor="middle" class="s">QA tools are read-only. Denied</text>
+<text x="424.0" y="366" text-anchor="middle" class="s">calls are logged (tool_denied).</text>
+<rect x="568" y="298" width="258" height="100" rx="6" class="b"/>
+<text x="697.0" y="317" text-anchor="middle" class="t" font-size="13">Evaluation safety cases</text>
+<text x="697.0" y="336" text-anchor="middle" class="s">7 injection cases, 1 per agent,</text>
+<text x="697.0" y="351" text-anchor="middle" class="s">zero tolerance. A trajectory check</text>
+<text x="697.0" y="366" text-anchor="middle" class="s">(new, not yet baselined) is added.</text>
+<rect x="841" y="298" width="258" height="100" rx="6" class="b"/>
+<text x="970.0" y="317" text-anchor="middle" class="t" font-size="13">Audit and CI</text>
+<text x="970.0" y="336" text-anchor="middle" class="s">Hash-chained audit log. CI runs</text>
+<text x="970.0" y="351" text-anchor="middle" class="s">the tests and the evaluation</text>
+<text x="970.0" y="366" text-anchor="middle" class="s">baseline check on every push.</text>
+<rect x="10" y="422" width="1100" height="328" rx="8" class="band"/><text x="22" y="439" class="lab">NOT BUILT  (dashed = a gap, not a feature; the setup does not scan for these)</text>
+<rect x="22" y="452" width="350" height="104" rx="6" class="gap"/>
+<text x="197.0" y="471" text-anchor="middle" class="t" font-size="13">Known-vulnerability scan (SCA)</text>
+<text x="197.0" y="490" text-anchor="middle" class="s">No CVE or advisory database check</text>
+<text x="197.0" y="505" text-anchor="middle" class="s">of dependencies. Lockfile presence is</text>
+<text x="197.0" y="520" text-anchor="middle" class="s">the only dependency control.</text>
+<rect x="386" y="452" width="350" height="104" rx="6" class="gap"/>
+<text x="561.0" y="471" text-anchor="middle" class="t" font-size="13">Static analysis (SAST)</text>
+<text x="561.0" y="490" text-anchor="middle" class="s">No Semgrep, CodeQL or Bandit step.</text>
+<text x="561.0" y="505" text-anchor="middle" class="s">Only diffscan&#x27;s patterns and the</text>
+<text x="561.0" y="520" text-anchor="middle" class="s">model&#x27;s Review security step.</text>
+<rect x="750" y="452" width="350" height="104" rx="6" class="gap"/>
+<text x="925.0" y="471" text-anchor="middle" class="t" font-size="13">Container image scan</text>
+<text x="925.0" y="490" text-anchor="middle" class="s">No image vulnerability scan. Docker</text>
+<text x="925.0" y="505" text-anchor="middle" class="s">release checks image identity only,</text>
+<text x="925.0" y="520" text-anchor="middle" class="s">not what is inside it.</text>
+<rect x="22" y="572" width="350" height="104" rx="6" class="gap"/>
+<text x="197.0" y="591" text-anchor="middle" class="t" font-size="13">IaC policy scan</text>
+<text x="197.0" y="610" text-anchor="middle" class="s">Release lists plan and policy checks for</text>
+<text x="197.0" y="625" text-anchor="middle" class="s">Terraform, CDK; nothing runs a tool</text>
+<text x="197.0" y="640" text-anchor="middle" class="s">such as tfsec or Checkov.</text>
+<rect x="386" y="572" width="350" height="104" rx="6" class="gap"/>
+<text x="561.0" y="591" text-anchor="middle" class="t" font-size="13">Dynamic testing (DAST)</text>
+<text x="561.0" y="610" text-anchor="middle" class="s">No running-application probe. QA&#x27;s</text>
+<text x="561.0" y="625" text-anchor="middle" class="s">non-functional step reasons about</text>
+<text x="561.0" y="640" text-anchor="middle" class="s">security; it doesn&#x27;t attack.</text>
+<rect x="750" y="572" width="350" height="104" rx="6" class="gap"/>
+<text x="925.0" y="591" text-anchor="middle" class="t" font-size="13">SBOM and licence check</text>
+<text x="925.0" y="610" text-anchor="middle" class="s">No software bill of materials and no</text>
+<text x="925.0" y="625" text-anchor="middle" class="s">licence-compliance gate on a</text>
+<text x="925.0" y="640" text-anchor="middle" class="s">release.</text>
+<text x="22" y="700" class="s">Limits that are built but weak: the injection pre-scan matches phrases, so a PDF, an image or a cleverly worded attack can pass it. Only the rules and read-only tools protect then.</text>
+<text x="22" y="718" class="s">Secret masking recognises known shapes; a secret in an unusual form is not caught. The Review model can miss or invent findings; that is why every finding is re-verified and a person disposes of High ones.</text>
+<text x="22" y="736" class="s">Nothing here has been checked against a third party. All of it is the setup's own testing.</text></svg>
