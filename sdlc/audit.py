@@ -11,6 +11,11 @@ import pathlib
 import sys
 import time
 
+try:
+    from sdlc import mask
+except ImportError:  # run as a script from this folder
+    import mask
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # the repository root (this file is in sdlc/)
 
 
@@ -47,7 +52,7 @@ def log(kind, actor, action, target="", result="", where=None, strict=False, **d
             lines = [x for x in h.read().splitlines() if x.strip()]
             last = json.loads(lines[-1]) if lines else {}
             row = dict(seq=last.get("seq", -1) + 1, t=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), kind=kind, actor=str(actor)[:200],
-                       action=str(action)[:300], target=str(target)[:300], result=str(result)[:300], detail=detail, prev=last.get("hash", ""))
+                       action=mask.mask(str(action))[:300], target=mask.mask(str(target))[:300], result=mask.mask(str(result))[:300], detail=mask.deep(detail), prev=last.get("hash", ""))
             row["hash"] = _hash(row)
             h.write(json.dumps(row) + "\n")
         return True

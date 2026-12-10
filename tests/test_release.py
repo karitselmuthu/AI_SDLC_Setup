@@ -543,3 +543,49 @@ def test_a_new_version_of_the_same_artifact_name_may_be_promoted_again(rl):
     RL.log_attempt("finished", art, "production", version="1.4.1", ok=True)  # an older version of dist/app.tar went out earlier
     run("promote", str(rl["repo"]))  # the staged request is 1.4.2: not refused
     assert attempts(rl)[-1]["ok"] is True and attempts(rl)[-1]["version"] == "1.4.2"
+
+
+def profiles(tmp_path, monkeypatch, cfg):
+    f = tmp_path / "environments.json"
+    f.write_text(json.dumps(cfg))
+    monkeypatch.setenv("SDLC_ENV_PROFILES", str(f))
+
+
+def test_promotion_runs_as_the_deploy_profile_and_without_the_machines_credentials(rl, tmp_path, monkeypatch):
+    profiles(tmp_path, monkeypatch, {"production": {"read": "prod-read", "deploy": "prod-deploy"}})
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAMACHINEKEY0000")  # the developer's own login must not reach the command
+    rl["docs"]["STEP 3"] = plan(m=rl["marker"], promote=("echo \"$AWS_PROFILE/$AWS_ACCESS_KEY_ID\" >> {m}",))
+    staged(rl)
+    run("promote", str(rl["repo"]))
+    assert rl["marker"].read_text().split() == ["prod-deploy/"]  # the profile is set and the machine key is gone
+
+
+def test_checks_and_health_run_as_the_read_profile(rl, tmp_path, monkeypatch):
+    profiles(tmp_path, monkeypatch, {"production": {"read": "prod-read", "deploy": "prod-deploy"}})
+    rl["docs"]["STEP 3"] = plan(m=rl["marker"], health=[["who", f"echo $AWS_PROFILE >> {rl['marker']}", "exit 0", "1", "3"]], window="Window: 1 samples every 1 seconds")
+    staged(rl)
+    run("promote", str(rl["repo"]))
+    run("monitor", str(rl["repo"]))
+    assert "prod-read" in rl["marker"].read_text().split()
+
+
+def test_a_missing_deploy_profile_refuses_the_promotion_and_nothing_runs(rl, tmp_path, monkeypatch):
+    profiles(tmp_path, monkeypatch, {"production": {"read": "prod-read"}})  # read only: production stays read-only
+    staged(rl)
+    with pytest.raises(SystemExit, match="no 'deploy' profile"):
+        run("promote", str(rl["repo"]))
+    assert not rl["marker"].exists()
+
+
+def test_production_aws_commands_need_profiles_and_never_use_the_default_credentials(rl, tmp_path, monkeypatch):
+    monkeypatch.setenv("SDLC_ENV_PROFILES", str(tmp_path / "absent.json"))
+    rl["docs"]["STEP 3"] = plan(m=rl["marker"], promote=("aws lambda update-alias --name live",))
+    staged(rl)
+    with pytest.raises(SystemExit, match="need environments.json"):
+        run("promote", str(rl["repo"]))
+
+
+def test_a_command_with_no_profile_for_its_mode_is_not_run(tmp_path, monkeypatch):
+    profiles(tmp_path, monkeypatch, {"production": {"read": "prod-read"}})
+    r = RL.run_cmd("echo hi", tmp_path, mode="deploy", env_name="production")
+    assert r["rc"] == "no-profile" and "deploy" in r["tail"] and r["out"] == ""

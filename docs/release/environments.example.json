@@ -1,0 +1,4 @@
+{
+  "staging":    {"read": "acme-staging-readonly", "deploy": "acme-staging-deploy"},
+  "production": {"read": "acme-prod-readonly",    "deploy": "acme-prod-deploy"}
+}

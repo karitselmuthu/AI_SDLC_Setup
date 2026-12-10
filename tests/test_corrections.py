@@ -596,3 +596,31 @@ def test_a_stopped_run_is_recorded_as_killed_not_left_without_an_end(tmp_path, m
     rows = core.runs("qa", "scope")
     assert rows[-1]["outcome"] == "stopped: killed (SIGTERM)" and rows[-1]["corr"] == "proj-1"  # every record carries the project id
     assert signal.getsignal(signal.SIGTERM) == before  # the handler is put back
+
+
+def test_secrets_are_masked_in_the_run_record_and_the_audit_log(tmp_path, monkeypatch):
+    from sdlc import audit, mask
+    key = "AKIA" + "ABCDEFGHIJKLMNOP"  # built in pieces so a scanner does not flag the test file
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"
+    monkeypatch.setenv("SDLC_WORKSPACE", str(tmp_path))
+    with core.traced("qa", "scope"):
+        core.trace("model_call_failed", reply=f"Error: key {key} and API_TOKEN=s3cr3tvalue99 and Authorization: Bearer abcdefghijklmnop1234 {pem}", examples=[f"password: hunter2hunter2 {key}"])
+    audit.log("approval", "me", f"set DB_PASSWORD=s3cr3tvalue99 {key}", target=pem, result="ok", note=f"token={key}")
+    text = core.runs_log().read_text() + audit.path().read_text()  # the suite points both logs at temporary files
+    for secret in (key, "s3cr3tvalue99", "abcdefghijklmnop1234", "MIIEvQIBADANBgkqhkiG9w0", "hunter2hunter2"):
+        assert secret not in text
+    assert text.count("[masked]") >= 8 and audit.verify() == (True, 1)  # the chain still verifies on the masked rows
+    assert mask.mask("completed in 12 s, tokens_in 5") == "completed in 12 s, tokens_in 5"  # ordinary text is untouched
+
+
+def test_a_bypassed_duty_conflict_is_recorded_in_the_audit_log_and_the_run(tmp_path, monkeypatch):
+    from sdlc import audit
+    rules_on(monkeypatch)
+    doc = tmp_path / "out.md"
+    doc.write_text("x")
+    monkeypatch.setenv("SDLC_SEPARATION", "0")
+    with core.traced("architect", "discover"):
+        assert core.sign("s", doc, ["A", "B"], lambda r, a: None, asker(["ann", "ann"])) is True
+    rows = [json.loads(x) for x in audit.path().read_text().splitlines()]
+    assert [r["kind"] for r in rows].count("duty_conflict_waived") == 1 and "separation of duties is off" in [r for r in rows if r["kind"] == "duty_conflict_waived"][0]["result"]
+    assert any(r.get("event") == "duty_conflict_waived" for r in core.runs("architect", "discover"))

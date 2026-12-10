@@ -55,6 +55,9 @@ def aws(rl, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_STATE", str(st))
     monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
     monkeypatch.setenv("FAKE_ACCOUNT", "123456789012")
+    envs = tmp_path / "environments.json"  # production AWS commands need a read and a deploy profile per environment
+    envs.write_text(json.dumps({e: {"read": f"{e}-read", "deploy": f"{e}-deploy"} for e in ("staging", "production")}))
+    monkeypatch.setenv("SDLC_ENV_PROFILES", str(envs))
     prof = tmp_path / "aws.json"
     prof.write_text(json.dumps(PROFILE))
     rows = [[t, c, "Not covered: not checked in this release"] for t in ("Serverless", "Cloud application services") for c in RL.A.CHECKS[t]]

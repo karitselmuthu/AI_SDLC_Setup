@@ -6,13 +6,7 @@ Severities: Blocker (must be resolved before a human reviews), Should fix, Check
 import fnmatch
 import re
 
-SECRETS = [
-    ("AWS access key", r"\bAKIA[0-9A-Z]{16}\b"),
-    ("private key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    ("GitHub token", r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"),
-    ("Slack token", r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b"),
-    ("JSON web token", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
-]
+from sdlc.mask import SECRETS  # noqa: E402,F401  (one list of secret shapes, shared with the run record and the audit log)
 CREDENTIAL = re.compile(r"""(?i)\b(api[_-]?key|secret|token|passwd|password|private[_-]?key)\w*\s*[:=]\s*['"]([^'"\s]{8,})['"]""")
 PLACEHOLDER = re.compile(r"(?i)example|changeme|placeholder|your[_-]|<|\$\{|xxx|\*\*\*|dummy|fake|test")
 SENSITIVE_FILES = [".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "*.p12", "*.pfx", "*.keystore",

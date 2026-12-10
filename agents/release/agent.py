@@ -353,14 +353,46 @@ def readiness_text(briefs):
 
 # ---- running commands: recorded, bounded, masked ----------------------------------------------------------------------------
 
-def run_cmd(cmd, cwd, timeout=900):
-    t = time.time()
+CRED_VARS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN", "AWS_PROFILE", "AWS_DEFAULT_PROFILE")
+
+
+def env_profiles():
+    """Which AWS profile each environment's commands use: environments.json in the release folder (or SDLC_ENV_PROFILES), like
+    {"production": {"read": "prod-readonly", "deploy": "prod-deploy"}}. Absent means the machine's own credentials are used (staging only; production AWS commands are refused)."""
+    f = pathlib.Path(os.environ.get("SDLC_ENV_PROFILES") or HERE / "environments.json")
     try:
-        audit.log("tool_call", "release-agent", "start", scrub(cmd), cwd, strict=True)  # no record, no action
+        return json.loads(f.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def command_env(mode, env_name):
+    """(environment for the command, why it must not run). With profiles configured the machine's credential variables are removed and AWS_PROFILE is the one for this
+    environment and mode: read (checks, health, configuration) or deploy (promotion, rollback, the account check). A missing profile means no command, never a fallback to the default."""
+    cfg = env_profiles()
+    if not cfg:
+        return None, ""
+    profile = (cfg.get(env_name) or {}).get(mode)
+    if not profile:
+        return None, f"no '{mode}' AWS profile is configured for '{env_name or 'this environment'}' in environments.json, and the machine's own credentials are not used"
+    return {**{k: v for k, v in os.environ.items() if k not in CRED_VARS}, "AWS_PROFILE": profile}, ""
+
+
+def target_env(briefs):
+    return clean(fields(briefs).get("Target environment", ""))
+
+
+def run_cmd(cmd, cwd, timeout=900, mode="read", env_name=""):
+    t = time.time()
+    env, why = command_env(mode, env_name)
+    if why:
+        return dict(cmd=scrub(cmd), rc="no-profile", secs=0, out="", tail="Not run: " + why + ".")
+    try:
+        audit.log("tool_call", "release-agent", "start", scrub(cmd), cwd, strict=True, mode=mode, environment=env_name, profile=(env or {}).get("AWS_PROFILE", "machine default"))  # no record, no action
     except OSError:
         return dict(cmd=scrub(cmd), rc="audit-failed", secs=0, out="", tail="Not run: the audit log could not be written.")
     try:
-        r = subprocess.run(cmd, shell=True, cwd=str(cwd), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        r = subprocess.run(cmd, shell=True, cwd=str(cwd), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, env=env)
         rc, out = r.returncode, r.stdout + r.stderr
     except subprocess.TimeoutExpired:
         rc, out = "timeout", ""
@@ -595,7 +627,7 @@ def run_config(repo=None):
     if runnable:
         print(f"Configuration checks to run in {repo} (they report present or absent; secret values are never put in the report):\n" + "\n".join(f"  $ {scrub(shell_cmd(r[2]))}" for r in runnable))
         if approve(f"{MANAGER.split(' (')[0]} approves running these checks"):
-            res = {r[0]: run_cmd(shell_cmd(r[2]), repo) for r in runnable}
+            res = {r[0]: run_cmd(shell_cmd(r[2]), repo, mode="read", env_name=target_env(briefs)) for r in runnable}
     failed = [r[0] for r in refs if r[0] in res and res[r[0]]["rc"] != 0]
     unchecked = [r[0] for r in refs if r[0] not in res]
     table = "\n".join(f"| {r[0]} | {r[1]} | " + ("FAIL | missing or unreadable" if r[0] in failed else "NOT CHECKED | no check was run for this reference" if r[0] in unchecked else "PASS | present") + " |" for r in refs)
@@ -650,7 +682,7 @@ def aws_account_problem(briefs, repo):
     first = [shell_cmd(r[1]) for r in rows(plan_text(briefs), "Promotion commands") if len(r) > 1 and stated(r[1])][:1]
     if not first or "aws sts get-caller-identity" not in first[0]:
         return ""
-    res = run_cmd(first[0], repo, 60)
+    res = run_cmd(first[0], repo, 60, mode="deploy", env_name=target_env(briefs))  # the identity the promotion will run as
     if res["rc"] == 0:
         return ""
     return (f"AWS account: this machine's AWS session is not account {AWS.expected_account(first) or '(not stated)'}, or it is not logged in ({scrub(res['tail'])[:160] or 'no output'}). "
@@ -675,6 +707,11 @@ def promotion_refusals(briefs, repo):
     if acct := aws_account_problem(briefs, repo):
         why.append(acct)
     art = (lock or {}).get("ref") or clean(f.get("Artifact", ""))
+    cfg, cmds_now = env_profiles(), [shell_cmd(r[1]) for r in rows(plan_text(briefs), "Promotion commands") if len(r) > 1 and stated(r[1])]
+    if cfg and not (cfg.get(env) or {}).get("deploy"):
+        why.append(f"Credentials: environments.json has no 'deploy' profile for {env}; the machine's own credentials are not used")
+    elif not cfg and p and any(re.search(r"\baws\b", c) for c in cmds_now):
+        why.append(f"Credentials: production AWS commands need environments.json with separate 'read' and 'deploy' profiles for {env}; the machine's default credentials are not used for production")
     ver = clean(f.get("Version", ""))
     st = attempt_state(art, env, ver)
     if st == "open":
@@ -742,7 +779,7 @@ def run_promote(repo=None, dry_run=False, checked=False):
         baseline.log_approval(briefs, "promote-authorization", auth_path(briefs), MANAGER)
         log_attempt("started", artifact, env, version=version, plan_sha256=plan_hash)
         for c in cmds:
-            res.append(run_cmd(c, repo))
+            res.append(run_cmd(c, repo, mode="deploy", env_name=env))
             print(f"  {'PASS' if res[-1]['rc'] == 0 else 'FAIL'}: {res[-1]['cmd']}")
             if res[-1]["rc"] != 0:
                 break  # never continue past a failed step
@@ -785,7 +822,7 @@ def run_monitor(repo=None):
     else:
         for i in range(n):
             for r in checks:
-                res = run_cmd(shell_cmd(r[1]), repo, timeout=120)
+                res = run_cmd(shell_cmd(r[1]), repo, timeout=120, mode="read", env_name=target_env(briefs))
                 ok = passes(r[2], res["rc"], res["out"])
                 streak[r[0]] = 0 if ok else streak[r[0]] + 1
                 worst[r[0]] = max(worst[r[0]], streak[r[0]])
@@ -828,7 +865,7 @@ def run_rollback(manual=False, repo=None):
         go, how = approve(f"{MANAGER.split(' (')[0]} orders this rollback"), "ordered by the Release Manager"
     res = []
     for c in cmds if go else []:
-        res.append(run_cmd(c, repo))
+        res.append(run_cmd(c, repo, mode="deploy", env_name=target_env(briefs)))
         print(f"  {'PASS' if res[-1]['rc'] == 0 else 'FAIL'}: {res[-1]['cmd']}")
         if res[-1]["rc"] != 0:
             break
@@ -840,7 +877,7 @@ def run_rollback(manual=False, repo=None):
         gap = min(int(win.group(1)), 30) if win else 5
         while tries < RECOVERY_TRIES:  # a restarted service needs a moment before it answers, so a failing check is retried before recovery is called incomplete
             tries += 1
-            after = [(r[0], passes(r[2], (x := run_cmd(shell_cmd(r[1]), repo, 120))["rc"], x["out"])) for r in rows(plan, "Health checks") if len(r) >= 5]
+            after = [(r[0], passes(r[2], (x := run_cmd(shell_cmd(r[1]), repo, 120, mode="read", env_name=target_env(briefs)))["rc"], x["out"])) for r in rows(plan, "Health checks") if len(r) >= 5]
             if after and all(ok for _, ok in after):
                 break
             if tries < RECOVERY_TRIES:

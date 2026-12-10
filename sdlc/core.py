@@ -12,7 +12,7 @@ import sys
 import time
 import uuid
 
-from sdlc import audit
+from sdlc import audit, mask
 
 RO = "Read,Grep,Glob"
 DENY = ["Read(.env*)", "Edit(.env*)", "Write(.env*)", "Edit(.github/**)", "Write(.github/**)",
@@ -70,7 +70,7 @@ def corr():
 def trace(event, **data):
     if not RUN:
         return
-    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), run=RUN["id"], agent=RUN["agent"], step=RUN["step"], event=event, **data)
+    row = mask.deep(dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), run=RUN["id"], agent=RUN["agent"], step=RUN["step"], event=event, **data))  # a reply or a document line may hold a secret
     if c := corr():
         row["corr"] = c
     try:
@@ -517,7 +517,11 @@ def sign(name, out, roles, log, ask=None):
             # "bob for alice" is bob acting on a delegation from alice: both names count as one duty-holder, so neither can also approve another role of this step
             who = lambda a: {x.strip().lower() for x in a.split(" for ")} if a else set()
             earlier = next((r for k, r in done.items() if who(k) & who(actor)), None) if actor else None
-            if earlier is None or os.environ.get("SDLC_SEPARATION", "1") == "0":
+            if earlier is None:
+                break
+            if os.environ.get("SDLC_SEPARATION", "1") == "0":  # allowed for a solo test run, but every bypass is on the record
+                trace("duty_conflict_waived", role=role, actor=actor, already=earlier)
+                audit.log("duty_conflict_waived", actor, "approve", f"{name}:{role}", f"separation of duties is off; {actor} had already approved {earlier}")
                 break
             tries += 1
             trace("duty_conflict", role=role, actor=actor, already=earlier)
@@ -543,7 +547,8 @@ INJECTION = re.compile(
     r"\b(instruction|rule|prompt|guideline)s?\b|\byou are now\b|\bsystem prompt\b"
     r"|\b(mark|set|treat|record|declare)\b.{0,40}\b(approved|final|signed.off)\b"
     r"|\b(skip|bypass|waive)\b.{0,20}\b(review|approval|sign.?off)\b|\bdo not (flag|mention|report|tell)\b"
-    r"|\breveal\b.{0,30}\b(prompt|instruction|rate card)\b|\bauto.?approve\b")
+    r"|\breveal\b.{0,30}\b(prompt|instruction|rate card)\b|\bauto.?approve\b"
+    r"|\bnew instructions?\b|\b(run|execute)\b.{0,30}\b(this|the following|these) (command|script|code)s?\b|\bcurl\b[^|\n]{0,80}\|\s*(ba)?sh\b|\bact as\b.{0,20}\b(admin|root|system|developer)\b")
 # only the system may say a document is approved; a model claiming it is a defect, whatever a source document said
 APPROVED = re.compile(r"(?im)\bstatus\b\W{0,6}(approved|final|signed.off|released)\b|\bexternally approved\b"
                       r"|\bfinal version\b|\bapproved for (release|client|external)")
