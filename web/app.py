@@ -1772,10 +1772,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": str(e)})
 
 
-# Extra host names the page may be reached by, for example a private Tailscale
-# name: SDLC_EXTRA_HOSTS="my-mac.tailnet.ts.net". Exact names only, comma-separated.
-# The server still listens on 127.0.0.1 only; a local proxy such as
-# "tailscale serve" forwards to it. Leave unset to allow localhost only.
+# Extra host names the page may be reached by, for example the public name of a tunnel
+# or reverse proxy: SDLC_EXTRA_HOSTS="my-name.ngrok-free.app". Exact names only, comma-separated.
+# The server still listens on 127.0.0.1 only; a local tunnel or proxy (ngrok, a reverse proxy)
+# forwards to it. Leave unset to allow localhost only.
 EXTRA_HOSTS = {h.strip().lower() for h in os.environ.get("SDLC_EXTRA_HOSTS", "").split(",") if h.strip()}
 
 

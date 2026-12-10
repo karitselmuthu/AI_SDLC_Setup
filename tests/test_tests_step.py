@@ -330,3 +330,21 @@ def test_a_failing_adapter_check_is_reported_fail_and_the_summary_still_says_cov
     agent.tests([], str(repo))
     rep = _report(tmp_path)
     assert "| Fake stack | unit or component tests | `false` | FAIL (exit 1) |" in rep and "1 of 1 local checks FAILED" in rep
+
+
+def test_a_tool_in_the_projects_own_venv_counts_as_installed_and_is_run(tmp_path, monkeypatch):
+    import os
+    import stat
+    from agents.coder import adapters, agent as C
+    import shutil
+    real = shutil.which
+    monkeypatch.setattr(adapters.shutil, "which", lambda tool, path=None: real(tool, path=path) if path else None)  # the system PATH has no such tool; an explicit path still works
+    assert adapters._tool_ok(tmp_path, "mytool99") is False
+    exe = tmp_path / ".venv" / "bin" / "mytool99"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\necho ran-from-venv\n")
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    assert adapters._tool_ok(tmp_path, "mytool99") is True and adapters.local_bins(tmp_path) == [str(tmp_path / ".venv/bin")]
+    res = C.run_checks(tmp_path, ["mytool99"])
+    assert res[0]["rc"] == 0 and "ran-from-venv" in res[0]["tail"]
+    assert "mytool99" not in os.environ.get("PATH", "")  # the caller's own PATH was not changed

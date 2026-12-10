@@ -335,12 +335,21 @@ ADAPTERS = [_py, _node, _java, _dotnet, _go, _rust, _php, _ruby, _swift, _dart, 
             _cfn, _k8s, _datastores, _iface]
 
 
+LOCAL_BINS = (".venv/bin", "venv/bin", "env/bin", "node_modules/.bin")  # where a project keeps its own pytest, ruff, eslint and so on
+
+
+def local_bins(repo):
+    """The project's own tool folders that exist in the repository. A developer would activate the environment; the check runner puts these first on PATH instead."""
+    return [str(pathlib.Path(repo) / b) for b in LOCAL_BINS if (pathlib.Path(repo) / b).is_dir()]
+
+
 def _tool_ok(repo, tool):
     if not tool:
         return True
     if "/" in tool:
         return (pathlib.Path(repo) / tool).is_file()
-    return shutil.which(tool) is not None
+    local = local_bins(repo)
+    return shutil.which(tool) is not None or (bool(local) and shutil.which(tool, path=os.pathsep.join(local)) is not None)
 
 
 def _probe_ok(repo, probe):

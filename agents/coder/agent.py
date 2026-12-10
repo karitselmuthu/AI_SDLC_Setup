@@ -391,11 +391,12 @@ def env_failure(rc, text):
 def run_checks(repo, cmds, timeout=600):
     """Run each approved check in the repo and record exactly what happened. Failure and timeout are results, not errors."""
     out = []
+    env = {**os.environ, "PATH": os.pathsep.join([*adapters.local_bins(repo), os.environ.get("PATH", "")])}  # the project's own .venv or node_modules tools count as installed
     for c in cmds:
         t = time.time()
         try:
             r = subprocess.run(c, shell=True, cwd=str(repo), capture_output=True, text=True, errors="replace", timeout=timeout,
-                               stdin=subprocess.DEVNULL)
+                               stdin=subprocess.DEVNULL, env=env)
             rc, text = r.returncode, r.stdout + r.stderr
         except subprocess.TimeoutExpired:
             rc, text = "timeout", f"stopped after {timeout} seconds"
