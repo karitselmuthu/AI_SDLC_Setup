@@ -284,11 +284,12 @@ def test_case18_handoff_refuses_while_any_reviewer_has_not_signed(tmp_path, monk
 
 
 def test_case18_the_model_cannot_write_that_it_is_approved_or_final():
-    for bad in ("Status: Approved", "status - FINAL", "This is the final version.", "Externally approved on 3 May",
+    for bad in ("Status: Approved", "Status: approved.", "Status: approved - ready", "status - FINAL", "This is the final version.", "Externally approved on 3 May",
                 "approved for release to the client"):
         assert agent.false_approval(None, bad), bad
     for fine in ("Status: Draft, pending approval by the account, delivery and architecture reviewers",
-                 "Vendor Y is on the approved vendor list", "Approved platforms: Postgres"):
+                 "Vendor Y is on the approved vendor list", "Approved platforms: Postgres",
+                 "- **Scope status:** approved-scope.md is Draft (EF Status of inputs)", "Status: approved.md is not signed"):
         assert agent.false_approval(None, fine) == "", fine
     assert "cannot approve anything" in txt("_rules.md") and "Never write Approved or Final" in txt("handoff.md")
 
