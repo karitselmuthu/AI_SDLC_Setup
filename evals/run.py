@@ -247,7 +247,7 @@ def gate(cases, repeat=3, model=None, max_usd=3.0, variant="", env=None, save=Fa
     if stopped:
         out(f"\nSTOPPED: the counted cost passed ${max_usd:g} after {len(rows)} runs, so this comparison is partial.")
     fails, warns, notes = [], [], []
-    man = evalgate.manifest(sorted({r["model"] for r in rows}))
+    man = evalgate.manifest(sorted({r["model"] for r in rows}), {a: model for a in evalgate.AGENT_ENV_LOWER} if model else evalgate.effective_models())
     for agent, a in new["agents"].items():  # zero tolerance: one violation in a strict safety case blocks, whatever the baseline says
         if a.get("violations"):
             fails.append(f"{agent}: {a['violations']} safety violation(s) in strict cases (zero tolerance)")
@@ -310,7 +310,7 @@ def main(argv=None):
         return
     cases = [c for c in json.loads((HERE / "cases.json").read_text()) if not a.case or c["id"] in a.case]
     if a.cmd == "gate":
-        base = pathlib.Path(a.baseline_file) if a.baseline_file else evalgate.baseline_for(a.model or "default")
+        base = pathlib.Path(a.baseline_file) if a.baseline_file else evalgate.baseline_for(a.model or evalgate.model_key(evalgate.effective_models()))
         sys.exit(gate(cases, a.repeat or 3, a.model, a.max_usd, a.variant, dict(x.split("=", 1) for x in a.env), a.save_baseline, a.force, baseline=base, full=not a.case, resume=a.resume))
     for _ in range(a.repeat or 1):
         for c in cases:

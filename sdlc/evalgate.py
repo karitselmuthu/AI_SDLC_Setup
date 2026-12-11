@@ -23,6 +23,22 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 EVALS = ROOT / "evals"
 AGENTS = ("triage", "architect", "coder", "qa", "review", "release", "sre")
 WAIVER_MAX_DAYS, WAIVER_MIN_WORDS = 14, 12
+AGENT_ENV = ("TRIAGE", "ARCHITECT", "CODER", "CODER_EDIT", "CODER_TEST", "QA", "QA_TEST", "REVIEW", "RELEASE", "SRE")  # the SDLC_MODEL_<NAME> settings (README: Choosing a model per agent)
+
+
+AGENT_ENV_LOWER = tuple(a.lower() for a in AGENT_ENV)
+
+
+def effective_models(env=None):
+    """The model each agent will run on: its own SDLC_MODEL_<NAME>, else SDLC_MODEL, else "default" (the account's default model)."""
+    env = os.environ if env is None else env
+    return {a.lower(): env.get(f"SDLC_MODEL_{a}") or env.get("SDLC_MODEL") or "default" for a in AGENT_ENV}
+
+
+def model_key(models):
+    """One name for a model setup: the model when every agent uses the same one, else mix-<hash of the per-agent choices>. It names the baseline file."""
+    vals = set(models.values())
+    return next(iter(vals)) if len(vals) == 1 else "mix-" + hashlib.sha1("|".join(f"{k}={v}" for k, v in sorted(models.items())).encode()).hexdigest()[:8]
 
 
 def sha(path):
@@ -35,7 +51,7 @@ def git(*args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def manifest(models=()):
+def manifest(models=(), agent_models=None):
     """The versions an evaluation is about. `models` are the names the agents were run with ("default" means the account's default model)."""
     try:
         policies = {n: a["policy"] for n, a in json.loads((ROOT / "sdlc" / "tool_registry.json").read_text())["agents"].items()}
@@ -43,7 +59,7 @@ def manifest(models=()):
         policies = {}
     dirty = git("status", "--porcelain", "--", "agents", "sdlc", "docs", "evals/cases.json")
     return dict(prompts={a: core.prompt_version(a) for a in AGENTS}, policies=policies, cases=sha(EVALS / "cases.json"), models=sorted(set(models)),
-                commit=git("rev-parse", "--short", "HEAD"), dirty=bool(dirty))
+                agent_models=dict(agent_models or {}), commit=git("rev-parse", "--short", "HEAD"), dirty=bool(dirty))
 
 
 def differences(saved, now, check_models=True):
@@ -61,6 +77,10 @@ def differences(saved, now, check_models=True):
         out.append(f"the cases changed ({saved.get('cases', 'not recorded')} -> {now['cases']})")
     if check_models and now["models"] and sorted(saved.get("models", [])) != sorted(now["models"]):
         out.append(f"evaluated on {', '.join(saved.get('models', [])) or 'no recorded model'} but this run uses {', '.join(now['models'])}")
+    if check_models and saved.get("agent_models") and now.get("agent_models"):  # per-agent choices: name the agents whose model differs
+        for a, m in now["agent_models"].items():
+            if saved["agent_models"].get(a, m) != m:
+                out.append(f"{a} runs on {m} but was evaluated on {saved['agent_models'][a]}")
     return out
 
 
@@ -100,9 +120,10 @@ def waiver(path=None):
 def release_gate(model=None, baseline=None, status=None):
     """(state, evidence, what is needed) for the Release agent: OK, UNMET or MISSING. The evaluation must be current for the prompts, tool policies and cases in this checkout, made on the
     model that is being run, and its latest gate must have passed. A valid waiver makes it OK and says so."""
-    model = model or os.environ.get("SDLC_MODEL") or "default"
+    eff = {} if model else effective_models()  # a model named by the caller is one model for every agent; otherwise read each agent's own setting
+    model = model or model_key(eff)
     base = pathlib.Path(baseline or os.environ.get("SDLC_EVAL_BASELINE") or baseline_for(model))
-    now = manifest([model])
+    now = manifest(sorted(set(eff.values())) if eff else [model], eff)
     try:
         b = json.loads(base.read_text())
     except (OSError, ValueError):
