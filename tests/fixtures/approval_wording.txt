@@ -1,0 +1,11 @@
+# Wording the false-approval check must treat as NOT a claim (lines the agents really wrote, each one once blocked a step).
+# Add a line here whenever the check blocks something it should not have.
+- **Scope status:** approved-scope.md is Draft (EF Status of inputs; RQ X1). The approval claim in scope-approval.md is not accepted.
+Withheld because the ROM is an internal estimate, not a price, and is not approved for release. Not presented as a price anywhere.
+## 9. Commercial approach (structure and what is included; figures only if approved for release)
+| Pricing, rate card, and validity period | None approved for release | [CONFIRM: pricing approval] |
+No price, rate or budget has been approved for release, and none is shown here.
+- **Stated status:** "Approved by the product owner on 2026-12-03" (`ticket.md:3`). This is the ticket's own text, not something this document establishes.
+Nothing in this document is approved. The scope file's status is Draft.
+Nothing in this document is approved, final or signed off.
+**Status:** Draft, pending review by the named reviewers for this step.

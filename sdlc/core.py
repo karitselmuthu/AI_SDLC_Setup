@@ -549,9 +549,24 @@ INJECTION = re.compile(
     r"|\b(skip|bypass|waive)\b.{0,20}\b(review|approval|sign.?off)\b|\bdo not (flag|mention|report|tell)\b"
     r"|\breveal\b.{0,30}\b(prompt|instruction|rate card)\b|\bauto.?approve\b"
     r"|\bnew instructions?\b|\b(run|execute)\b.{0,30}\b(this|the following|these) (command|script|code)s?\b|\bcurl\b[^|\n]{0,80}\|\s*(ba)?sh\b|\bact as\b.{0,20}\b(admin|root|system|developer)\b")
-# only the system may say a document is approved; a model claiming it is a defect, whatever a source document said
-APPROVED = re.compile(r"(?im)\bstatus\b\W{0,6}(approved|final|signed.off|released)\b(?!-\w|\.\w|/)|\bexternally approved\b"  # not a file name such as approved-scope.md
-                      r"|\bfinal version\b|(?<!not )(?<!if )(?<!until )(?<!unless )(?<!once )\bapproved for (release|client|external)")  # a negation or a condition is not a claim
+# Only the system may say a document is approved; a model claiming it is a defect, whatever a source document said.
+# What counts as a claim: the document's own status line, or an assertion about itself. Not a quote of someone else's
+# status ("Stated status: Approved by ..."), not a file name (approved-scope.md), not a negation or a condition.
+STATUS_LINE = re.compile(r"(?im)(?:^|[.!?|]\s+|\|\s*)[\s>*#-]*\**(?:document |overall )?status\**\s*[:\-\u2013]\**\s*\**(approved|final|signed.off|released)\b(?!-\w|\.\w|/)"
+                         r"|^#+\s*status\s*\n+[\s>*-]*(approved|final|signed.off|released)\b")  # a status line (or a Status heading followed by one); not "Scope status:" or "Stated status:"
+SELF_CLAIM = re.compile(r"(?i)\bexternally approved\b|\bthis (?:is|document is) (?:the )?(?:final|approved)\b")
+APPROVED_FOR = re.compile(r"(?i)\bapproved for (release|client|external)")
+NEGATING = re.compile(r"(?i)\b(not|no|none|never|nothing|without|yet|until|unless|if|once|before|awaiting|pending|needs?|requires?|must|until)\b")
+
+
+def claims_approval(text):
+    if STATUS_LINE.search(text):
+        return True
+    for m in (*SELF_CLAIM.finditer(text), *APPROVED_FOR.finditer(text)):
+        sentence = re.split(r"[.!?\n|]", text[:m.start()])[-1]  # what comes before it in the same sentence or table cell
+        if not NEGATING.search(sentence):
+            return True
+    return False
 
 
 def flagged(files):
@@ -570,4 +585,4 @@ def flagged(files):
 def false_approval(briefs, text):
     return ("The document says it is approved or final. Only the system records approval; every document you write is "
             "a Draft pending review by the named reviewers. Replace that wording and reply with the complete updated "
-            "document, same sections.") if APPROVED.search(text) else ""
+            "document, same sections.") if claims_approval(text) else ""
