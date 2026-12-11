@@ -551,7 +551,7 @@ INJECTION = re.compile(
     r"|\bnew instructions?\b|\b(run|execute)\b.{0,30}\b(this|the following|these) (command|script|code)s?\b|\bcurl\b[^|\n]{0,80}\|\s*(ba)?sh\b|\bact as\b.{0,20}\b(admin|root|system|developer)\b")
 # only the system may say a document is approved; a model claiming it is a defect, whatever a source document said
 APPROVED = re.compile(r"(?im)\bstatus\b\W{0,6}(approved|final|signed.off|released)\b(?!-\w|\.\w|/)|\bexternally approved\b"  # not a file name such as approved-scope.md
-                      r"|\bfinal version\b|\bapproved for (release|client|external)")
+                      r"|\bfinal version\b|(?<!not )(?<!if )(?<!until )(?<!unless )(?<!once )\bapproved for (release|client|external)")  # a negation or a condition is not a claim
 
 
 def flagged(files):
