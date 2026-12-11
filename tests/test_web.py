@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -994,3 +995,15 @@ def test_the_audit_log_records_runs_and_answers_with_who_and_stays_verifiable(we
     assert [(r["kind"], r["actor"]) for r in rows if r["kind"] in ("run", "answer")] == [("run", "page"), ("answer", "operator")]
     assert any(r["kind"] == "approval" for r in rows)  # the ledger write made by the agent process lands in the same file
     assert audit.verify(f) == (True, len(rows))
+
+
+def test_the_scope_approval_note_is_written_even_when_the_architect_folder_does_not_exist_yet(web, tmp_path):
+    from agents.triage import agent as T
+    pid = new(web)
+    shutil.rmtree(tmp_path / "projects" / pid / "architect", ignore_errors=True)  # a project set up by hand, or approved before any Architect step ran
+    tb = tmp_path / "projects" / pid / "triage" / "briefs"
+    tb.mkdir(parents=True, exist_ok=True)
+    scope = tb / "approved-scope.md"
+    scope.write_text("## In scope: start now\n- README-1: Benchmark\n")
+    baseline.log_approval(tb, "scope", scope, T.PRODUCT)
+    assert app.approved_scope(pid)[1].endswith("scope-approval.md") and (tmp_path / "projects" / pid / "architect" / "scope-approval.md").exists()

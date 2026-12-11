@@ -985,6 +985,7 @@ def approved_scope(pid):
         return []
     sha = baseline.latest(f.parent)["approved-scope.md"]["sha256"]
     note = pdir(pid) / "architect" / "scope-approval.md"  # the scope file's own status line still says Draft: the approval lives in the ledger, so say it here
+    note.parent.mkdir(parents=True, exist_ok=True)  # a project can reach this before the Architect has ever run, so its folder may not exist yet
     note.write_text(f"# Approval of the Work Intake scope\n\nThe product owner approved `approved-scope.md` (sha256 {sha}) on the approvals page. The line inside that file that says "
                     f"\"Draft, pending the product owner's approval\" is the file's standard wording, written before the approval; the approvals ledger is the record. "
                     f"Treat the scope in it as approved scope.\n")
