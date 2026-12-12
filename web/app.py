@@ -24,7 +24,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -587,6 +587,60 @@ def run_records(pid, limit=30):
         elif e == "end":
             s.update(outcome=r.get("outcome", ""), secs=r.get("secs", 0))
     return sorted(runs.values(), key=lambda x: x.get("t") or "", reverse=True)[:limit]
+
+
+def timing(pid):
+    """How long each step has taken, from runs.jsonl. work = seconds the model was working (its calls); elapsed = start to end of each run, so it includes waiting for a person.
+    A step sent back and run again adds its runs together. A run with no end that is not running now was interrupted: its work counts, its elapsed does not (unknown).
+    An agent's elapsed is the union of its runs' time spans, so steps that ran side by side and overnight pauses are not double counted."""
+    f, runs = pdir(pid) / "runs.jsonl", {}
+    for line in (f.read_text().splitlines() if f.exists() else []):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        s = runs.setdefault(r.get("run"), dict(agent=r.get("agent"), step=r.get("step"), start=r.get("t"), end=None, secs=None, work=0.0, back=0))
+        if r.get("event") == "model_call":
+            s["work"] += float(r.get("secs", 0) or 0)
+        elif r.get("event") == "end":
+            s["end"], s["secs"] = r.get("t"), float(r.get("secs", 0) or 0)
+        elif r.get("event") == "approval_asked" and not r.get("approved"):
+            s["back"] += 1  # sent back (or blocked) inside this run
+    live = {(q.agent, q.step): time.time() - q.started for q in MANAGER.active_runs(pid)}
+    ordered = sorted((x for x in runs.values() if x["agent"] and x["step"] and x["start"]), key=lambda x: x["start"])
+    running = {k: next((x for x in reversed(ordered) if (x["agent"], x["step"]) == k and x["end"] is None), None) for k in live}
+    out, spans = {}, {}
+    for x in ordered:
+        k = (x["agent"], x["step"])
+        a = out.setdefault(x["agent"], dict(work=0.0, elapsed=0.0, runs=0, interrupted=0, back=0, steps={}))
+        st = a["steps"].setdefault(x["step"], dict(work=0.0, elapsed=0.0, runs=0, interrupted=0, back=0, live=None))
+        is_live = running.get(k) is x
+        secs = x["secs"] if x["end"] else (live[k] if is_live else None)
+        for row in (a, st):
+            row["runs"] += 1
+            row["work"] += x["work"]
+            row["elapsed"] += secs or 0.0
+            row["interrupted"] += secs is None
+            row["back"] += x["back"]
+        if is_live:
+            st["live"] = round(live[k])
+        try:
+            t0 = datetime.fromisoformat(x["start"])
+            spans.setdefault(x["agent"], []).append((t0, t0 + timedelta(seconds=secs)) if secs is not None else None)
+        except ValueError:
+            pass
+    for ag, sp in spans.items():  # union of the time spans, so parallel steps count once
+        total, end = 0.0, None
+        for a0, a1 in sorted(x for x in sp if x):
+            if end is None or a0 > end:
+                total, end = total + (a1 - a0).total_seconds(), a1
+            elif a1 > end:
+                total, end = total + (a1 - end).total_seconds(), a1
+        out[ag]["elapsed"] = total
+    for a in out.values():
+        for row in (a, *a["steps"].values()):
+            row["work"], row["elapsed"] = round(row["work"]), round(row["elapsed"])
+    return out
 
 
 def usage(pid):
@@ -1405,7 +1459,7 @@ def project_view(pid):
         dec = [json.loads(x) for x in (cb / "handoff-decisions.log").read_text().splitlines()] if (cb / "handoff-decisions.log").exists() else []
         hand = dict(ready=iss is not None, counts=handoff.counts_line(iss) if iss else "", needs_reason=handoff.needs_reason(iss) if iss else [],
                     decisions=dec[-3:])
-    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), run_cost=run_cost(pid), records=run_records(pid), pipeline=pipeline(p), inputs=inputs_for(p, p.get("run_agents"), tracks), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
+    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), run_cost=run_cost(pid), records=run_records(pid), timing=timing(pid), pipeline=pipeline(p), inputs=inputs_for(p, p.get("run_agents"), tracks), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
 
 
 def incident_action(pid, data):

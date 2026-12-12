@@ -1007,3 +1007,27 @@ def test_the_scope_approval_note_is_written_even_when_the_architect_folder_does_
     scope.write_text("## In scope: start now\n- README-1: Benchmark\n")
     baseline.log_approval(tb, "scope", scope, T.PRODUCT)
     assert app.approved_scope(pid)[1].endswith("scope-approval.md") and (tmp_path / "projects" / pid / "architect" / "scope-approval.md").exists()
+
+
+def test_timing_adds_reruns_counts_send_backs_leaves_out_interrupted_elapsed_and_does_not_double_count_parallel_steps(web, tmp_path):
+    pid = new(web)
+    ev = lambda run, agent, step, t, event, **kw: json.dumps(dict(t=t, run=run, agent=agent, step=step, event=event, **kw))
+    lines = [
+        ev("a", "architect", "design", "2026-12-11T10:00:00", "start"), ev("a", "architect", "design", "2026-12-11T10:05:00", "model_call", secs=100),
+        ev("a", "architect", "design", "2026-12-11T10:10:00", "approval_asked", approved=False), ev("a", "architect", "design", "2026-12-11T10:20:00", "end", secs=1200),
+        ev("b", "architect", "design", "2026-12-11T11:00:00", "start"), ev("b", "architect", "design", "2026-12-11T11:02:00", "model_call", secs=50),
+        ev("b", "architect", "design", "2026-12-11T11:05:00", "end", secs=300),
+        ev("c", "architect", "fit", "2026-12-11T12:00:00", "start"), ev("c", "architect", "fit", "2026-12-11T12:01:00", "model_call", secs=30),  # never ended: interrupted
+        ev("d", "review", "security", "2026-12-11T13:00:00", "start"), ev("d", "review", "security", "2026-12-11T13:10:00", "end", secs=600),
+        ev("e", "review", "cost", "2026-12-11T13:00:00", "start"), ev("e", "review", "cost", "2026-12-11T13:05:00", "end", secs=300),
+    ]
+    (tmp_path / "projects" / pid / "runs.jsonl").write_text("\n".join(lines) + "\n")
+    t = app.timing(pid)
+    d, f = t["architect"]["steps"]["design"], t["architect"]["steps"]["fit"]
+    assert (d["work"], d["elapsed"], d["runs"], d["back"], d["interrupted"]) == (150, 1500, 2, 1, 0)  # a rerun adds up; one send-back inside a run is counted
+    assert (f["work"], f["elapsed"], f["runs"], f["interrupted"]) == (30, 0, 1, 1)  # an interrupted run keeps its work and has no elapsed time
+    assert (t["architect"]["work"], t["architect"]["elapsed"], t["architect"]["interrupted"]) == (180, 1500, 1)
+    assert t["review"]["steps"]["security"]["elapsed"] == 600 and t["review"]["steps"]["cost"]["elapsed"] == 300
+    assert t["review"]["elapsed"] == 600  # side by side, so the agent's elapsed time is the span, not 900
+    assert app.project_view(pid)["timing"]["architect"]["steps"]["design"]["runs"] == 2
+    assert app.timing(new(web)) == {}  # a project that has not run anything
