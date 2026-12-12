@@ -465,3 +465,13 @@ def test_the_correction_shows_the_exact_new_marker_for_the_first_missing_path(tm
     monkeypatch.delenv("SDLC_WORKSPACE", raising=False)
     fix = agent.nonexistent("Plan: `unit_converter/cli.py` and `tests/test_cli.py`.", str(tmp_path))
     assert "new: `unit_converter/cli.py`" in fix and "`tests/test_cli.py`" in fix
+
+
+def test_a_path_in_a_new_list_on_the_same_line_counts_as_new_and_nothing_else_does(tmp_path):
+    (tmp_path / "README.md").write_text("")
+    row = "| S1 | Scaffold: `pyproject.toml` (config), `Makefile` | new: `pyproject.toml`, `Makefile`, `src/gfsp/` and `tests/`; edit: `README.md` |"
+    assert agent.nonexistent(row, tmp_path) == ""  # every mention is marked new by the list on its row; the existing file needs no marker
+    bad = agent.nonexistent("| S2 | edit `src/old.py` | new: `src/new.py` |", tmp_path)
+    assert "`src/old.py`" in bad and "src/new.py" not in bad  # a path that is not in the list is still caught, even on the same row
+    assert "`b.py`" in agent.nonexistent("new: `a.py`\nand edit `b.py`", tmp_path)  # the marker does not reach the next line
+    assert "`z.py`" in agent.nonexistent("new: `a.py`. Also see `z.py`", tmp_path)  # it exempts the list after it, not the prose that follows

@@ -131,6 +131,19 @@ PATH = re.compile(r"`([\w./-]+?)(?::\d+(?:-\d+)?)?`")
 EXT = re.compile(r"\.(py|md|toml|json|ya?ml|ini|cfg|txt|js|ts|tsx|jsx|sh|java|go|rs|rb|php|c|h|cpp|cs|sql|html|css)$")
 
 
+NEW_LIST = re.compile(r"(?i)\bnew:\s*((?:`[^`\n]+`(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*/\s*)?)+)")  # "new: `a`, `b` and `c`": the paths of one list
+
+
+def marked_new(text, m):
+    """True when this backticked path is marked new: 'new:' right before it, or it is in a 'new:' list on the same line (the first path of the list has the marker, the rest follow it)."""
+    if "new:" in text[max(0, m.start() - 12):m.start()].lower():
+        return True
+    start = text.rfind("\n", 0, m.start()) + 1
+    end = text.find("\n", m.end())
+    line = text[start:end if end != -1 else len(text)]
+    return any(m.group(1) in re.findall(r"`([^`\n]+)`", n.group(1)) for n in NEW_LIST.finditer(line))
+
+
 GIT_REFS = ("refs/", "origin/", "upstream/", "remotes/", "heads/", "tags/")  # a git reference such as refs/heads/main is not a file path
 
 
@@ -144,7 +157,7 @@ def nonexistent(text, repo):
         tok = m.group(1)
         if ("/" not in tok and not EXT.search(tok)) or tok.startswith(("/", "http", "~") + GIT_REFS):
             continue
-        if "new:" in text[max(0, m.start() - 12):m.start()].lower() or (pathlib.Path(repo) / tok).exists() or (ws and (ws / tok).exists()):
+        if marked_new(text, m) or (pathlib.Path(repo) / tok).exists() or (ws and (ws / tok).exists()):
             continue
         if tok not in bad:
             bad.append(tok)
