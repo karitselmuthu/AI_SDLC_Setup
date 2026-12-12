@@ -1047,3 +1047,17 @@ def test_a_v2_project_shows_grouped_stages_and_a_v1_project_still_shows_every_st
         app.MANAGER.start(old, "triage", "intake")  # the grouped stage does not exist in a v1 project
     st, err = web("POST", "/api/projects", dict(name="Bad flow", description="Asks for a workflow that does not exist.", workflow="v3"))
     assert st == 400 and "v1" in err["error"]
+
+
+def test_a_stage_takes_the_arguments_of_its_first_step_and_v2_shows_fewer_coder_and_qa_steps(web):
+    st, p = web("POST", "/api/projects", dict(name="Grouped project two", description="Shows the grouped Coder and QA stages.", workflow="v2"))
+    pid = p["id"]
+    assert [s["name"] for s in app.steps_status(pid, "coder")][:3] == ["understand", "survey", "plan"] and len(app.steps_status(pid, "qa")) == 9
+    proj = app.load(pid)
+    for stage, first in (("riskplan", "scope"),):
+        with pytest.raises(ValueError) as a:
+            app.step_args(proj, "qa", stage)
+        with pytest.raises(ValueError) as b:
+            app.step_args(proj, "qa", first)
+        assert str(a.value) == str(b.value)
+    assert len(app.steps_status(new(web), "coder")) == 9 and len(app.steps_status(app.load(pid)["id"], "review")) == 10

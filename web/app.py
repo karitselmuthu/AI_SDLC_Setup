@@ -71,14 +71,14 @@ LABELS = {
                   "options": "Solution options", "design": "Target architecture", "fit": "Enterprise fit (security, compliance)",
                   "delivery": "Delivery approach", "economics": "Rough-order-of-magnitude estimate", "proposal": "Proposal package",
                   "discuss": "Client discussion pack", "record": "Record the client meeting", "handoff": "Solution baseline handoff"},
-    "coder": {"understand": "Understand the work", "inspect": "Inspect the repository", "detect": "Detect the technology stack",
+    "coder": {"understand": "Understand the work", "survey": "Inspect the repository and detect the stack", "inspect": "Inspect the repository", "detect": "Detect the technology stack",
               "plan": "Plan the change", "implement": "Implement the change", "tests": "Developer tests and local checks",
               "review": "Review the change", "pr": "Prepare the pull request", "handoff": "Human handoff to the reviewer"},
     "review": {"context": "Establish review context", "correctness": "Correctness and design fit", "interfaces": "Interfaces and compatibility",
                "security": "Security and privacy", "reliability": "Reliability and performance", "accessibility": "Accessibility and usability",
                "cost": "Cost and compliance implications", "verify": "Verify the findings", "report": "Findings and scorecard",
                "disposition": "Disposition of Critical and High findings"},
-    "qa": {"usecases": "Use-case audit (optional)", "scope": "Review requirements and scope", "risk": "Assess quality risk", "coverage": "Select test coverage", "design": "Design scenarios and data",
+    "qa": {"usecases": "Use-case audit (optional)", "riskplan": "Scope and risk plan", "testplan": "Test coverage and cases", "scope": "Review requirements and scope", "risk": "Assess quality risk", "coverage": "Select test coverage", "design": "Design scenarios and data",
            "automate": "Create automated tests", "execute": "Execute and analyze tests", "explore": "Exploratory and regression testing",
            "nonfunctional": "Non-functional quality", "defects": "Report and track defects", "recommend": "Quality recommendation"},
     "release": {"request": "Receive the release request", "readiness": "Check release readiness", "plan": "Prepare the release plan", "provenance": "Verify artifact and provenance",
@@ -1057,6 +1057,7 @@ def approved_scope(pid):
 
 
 def step_args(p, agent, step):
+    step = next((m[0] for n, m in getattr(MODS[agent], "MERGES", {}).items() if n == step), step)  # a stage takes the arguments of its first step
     d = pdir(p["id"]) / "inputs"
     src = [str(d / x["name"]) for x in p["docs"] if x["kind"] == "source"]
     notes = [str(d / x["name"]) for x in p["docs"] if x["kind"] == "meeting"]

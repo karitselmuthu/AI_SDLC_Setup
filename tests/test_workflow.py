@@ -66,3 +66,45 @@ def test_a_step_run_on_its_own_still_asks_and_approves_at_once(stage):
     T.run_import([str(stage["f"])])  # v1 behaviour: no stage is running, so the step signs off by itself
     assert stage["asked"] == [T.PRODUCT] and core.STAGE["parts"] is None
     assert baseline.problems(stage["briefs"], {"import": T.STEPS["import"]}) == []
+
+
+def test_coder_and_qa_stage_tables():
+    from agents.coder import agent as CO
+    from agents.qa import agent as QA
+    c, q = workflow.stages(CO, "v2"), workflow.stages(QA, "v2")
+    assert len(workflow.stages(CO, "v1")) == 9 and list(c) == ["understand", "survey", "plan", "implement", "tests", "review", "pr", "handoff"]
+    assert c["survey"]["members"] == ["inspect", "detect"] and c["survey"]["entry"][1:] == ("stack-profile.md", [CO.TECH], ["implementation-plan.md"])
+    assert c["plan"]["entry"] == CO.STEPS["plan"]  # plan still needs the inspection and the stack profile, both produced by the stage before it
+    assert len(workflow.stages(QA, "v1")) == 11 and list(q)[:4] == ["usecases", "riskplan", "testplan", "automate"]
+    assert q["riskplan"]["members"] == ["scope", "risk"] and q["riskplan"]["entry"][2] == [QA.QA, QA.DEV] and q["riskplan"]["entry"][3] == []
+    assert q["testplan"]["entry"][3] == ["test-scope.md", "risk-plan.md"]  # what the stage needs that no member of it produces
+
+
+def test_a_stage_of_model_steps_redrafts_every_document_with_the_feedback_after_a_send_back(tmp_path, monkeypatch):
+    import json
+    briefs = tmp_path / "briefs"
+    briefs.mkdir()
+    drafts, answers = [], iter([False, True, True])  # the first role sends it back once; then QA lead and Developer approve
+    monkeypatch.setattr(core, "completion", lambda name, out: [])
+    monkeypatch.setattr(core, "feedback", lambda agent, step, text: f"\n\nHuman feedback: {text}")
+    monkeypatch.setattr("builtins.input", lambda prompt="": "tighten the scope")
+
+    def step(name, roles):
+        def run():
+            note, previous = core.STAGE["notes"].get(name, ("", ""))
+            out = briefs / f"{name}.md"
+            out.write_text(f"{name} draft{note}")
+            drafts.append((name, note, previous))
+            core.sign(name, out, roles, lambda role, actor: baseline.log_approval(briefs, name, out, role, actor))
+        return run
+
+    asked = []
+    ask = lambda who: asked.append(who) or next(answers)
+    ok = core.run_stage("both", [step("one", ["QA lead", "Developer"]), step("two", ["QA lead"])], ask=ask, agent="qa")
+    assert ok is True
+    assert [d[0] for d in drafts] == ["one", "two", "one", "two"]  # the second round redrafts both documents
+    assert drafts[0][1:] == ("", "") and drafts[2][1:] == ("\n\nHuman feedback: tighten the scope", "one draft") and drafts[3][2] == "two draft"
+    assert asked == ["QA lead", "QA lead", "Developer"]  # round 1: the first role said no, so nobody else was asked; round 2: each role once for both documents
+    logged = [json.loads(x) for x in (briefs / "approvals.log").read_text().splitlines()]
+    assert sorted((r["file"], r["reviewer"]) for r in logged) == [("one.md", "Developer"), ("one.md", "QA lead"), ("two.md", "QA lead")]
+    assert core.STAGE["notes"] == {} and core.STAGE["parts"] is None  # nothing leaks into the next step

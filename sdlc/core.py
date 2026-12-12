@@ -551,26 +551,35 @@ def approve_roles(name, roles, log, ask):
     return True
 
 
-STAGE = {"parts": None}  # while a stage runs: [(step, file, roles, log)] waiting for the stage's one approval
+STAGE = {"parts": None, "notes": {}}  # parts: while a stage runs, [(step, file, roles, log)] waiting for its one approval. notes: step -> (feedback note, previous text) for a redraft
 
 
-def run_stage(label, steps, ask=None):
+def run_stage(label, steps, ask=None, agent=None):
     """Run several steps as one stage (the v2 workflow). Each step writes its own document and runs its own checks exactly as before; the people who must approve are asked
     once for all of them together, and every document still gets its own approval record, so the evidence is the same as when the steps run one by one. If any document's
-    checks are not met, none is approved. Returns True when everything was approved."""
+    checks are not met, none is approved. Returns True when everything was approved. With `agent` (a stage of model steps) a send-back asks for feedback once and redrafts every
+    document of the stage with it; a stage of code steps has nothing to redraft and just returns False."""
     ask = ask or approve
-    STAGE["parts"] = []
     try:
-        for step in steps:
-            step()
-        parts = STAGE["parts"]
+        while True:
+            STAGE["parts"] = []
+            try:
+                for step in steps:
+                    step()
+                parts = STAGE["parts"]
+            finally:
+                STAGE["parts"] = None
+            if not any(blocked(name, out, ask) for name, out, _, _ in parts):
+                roles = list(dict.fromkeys(r for _, _, rs, _ in parts for r in rs))
+                print(f"STAGE {label}: one approval covers " + ", ".join(pathlib.Path(out).name for _, out, _, _ in parts))
+                if approve_roles(label, roles, lambda role, actor: [lg(role, actor) for _, _, rs, lg in parts if role in rs], ask):
+                    return True
+            if not agent:
+                return False
+            note = feedback(agent, label, input("feedback> "))
+            STAGE["notes"] = {name: (note, pathlib.Path(out).read_text()) for name, out, _, _ in parts}
     finally:
-        STAGE["parts"] = None
-    if any(blocked(name, out, ask) for name, out, _, _ in parts):
-        return False
-    roles = list(dict.fromkeys(r for _, _, rs, _ in parts for r in rs))
-    print(f"STAGE {label}: one approval covers " + ", ".join(pathlib.Path(out).name for _, out, _, _ in parts))
-    return approve_roles(label, roles, lambda role, actor: [lg(role, actor) for _, _, rs, lg in parts if role in rs], ask)
+        STAGE["notes"] = {}
 
 
 def sh(cmd):
