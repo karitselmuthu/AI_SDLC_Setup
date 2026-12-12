@@ -490,3 +490,13 @@ def test_a_path_declared_new_anywhere_in_the_document_or_the_approved_plan_is_ne
     own = "Layout: new: `scripts/`, new: `scripts/check.py`. Later: edit `scripts/check.py`, and `scripts/` has no tests."
     assert agent.nonexistent(own, tmp_path) == ""  # declared new in the same document
     assert "`other/x.py`" in agent.nonexistent(own + " See `other/x.py`.", tmp_path)  # a path nobody declared new is still caught
+
+
+def test_a_new_file_brings_its_folders_and_a_folder_may_drop_its_slash_and_yml_is_the_twin_of_yaml(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "HERE", tmp_path / "coder")
+    (tmp_path / "coder" / "briefs").mkdir(parents=True)
+    (tmp_path / "coder" / "briefs" / "implementation-plan.md").write_text("new: `scripts/post.py`, `.checkov.yaml`, `.github/workflows/ci.yml`, `.github/workflows/`")
+    ok = "`scripts/` is missing. `.github/workflows` and `.github` are new. Checkov reads `.checkov.yml` or `.checkov.yaml`."
+    assert agent.nonexistent(ok, tmp_path) == ""
+    bad = agent.nonexistent("see `scriptsx/` and `.other.yml` and `docs/`", tmp_path)
+    assert all(x in bad for x in ("`scriptsx/`", "`.other.yml`", "`docs/`"))  # a similar name, another file and an undeclared folder are still caught

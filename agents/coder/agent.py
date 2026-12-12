@@ -140,7 +140,18 @@ GENERIC = {"__init__.py", "__main__.py", "conftest.py"}  # file names every pack
 def declared_new(*texts):
     """Every path any of these documents marks new: in a 'new:' list. A path the plan or this very document declares new is new wherever it is mentioned, so quoting or discussing it
     (\"the plan wrote `a.py` without a new: mark\") does not need the marker again."""
-    return {t for text in texts for n in NEW_LIST.finditer(text) for t in re.findall(r"`([^`\n]+)`", n.group(1))}
+    out = set()
+    for text in texts:
+        for n in NEW_LIST.finditer(text):
+            for t in re.findall(r"`([^`\n]+)`", n.group(1)):
+                d = t.rstrip("/")
+                out |= {t, d, d + "/"}  # the same folder with or without its final slash
+                parts = d.split("/")
+                for i in range(1, len(parts)):  # a new file brings its folders with it
+                    out |= {"/".join(parts[:i]), "/".join(parts[:i]) + "/"}
+                if d.endswith((".yml", ".yaml")):  # a tool that reads .yml or .yaml: the twin of a declared name is the same file
+                    out.add(d[:d.rindex(".")] + (".yaml" if d.endswith(".yml") else ".yml"))
+    return out
 
 
 def marked_new(text, m, known=frozenset()):
