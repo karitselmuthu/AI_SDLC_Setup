@@ -134,14 +134,18 @@ EXT = re.compile(r"\.(py|md|toml|json|ya?ml|ini|cfg|txt|js|ts|tsx|jsx|sh|java|go
 NEW_LIST = re.compile(r"(?i)\bnew:\s*((?:`[^`\n]+`(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*/\s*)?)+)")  # "new: `a`, `b` and `c`": the paths of one list
 
 
-def marked_new(text, m):
-    """True when this backticked path is marked new: 'new:' right before it, or it is in a 'new:' list on the same line (the first path of the list has the marker, the rest follow it)."""
-    if "new:" in text[max(0, m.start() - 12):m.start()].lower():
-        return True
-    start = text.rfind("\n", 0, m.start()) + 1
-    end = text.find("\n", m.end())
-    line = text[start:end if end != -1 else len(text)]
-    return any(m.group(1) in re.findall(r"`([^`\n]+)`", n.group(1)) for n in NEW_LIST.finditer(line))
+GENERIC = {"__init__.py", "__main__.py", "conftest.py"}  # file names every package has; mentioning one in general is not claiming a particular path exists
+
+
+def declared_new(*texts):
+    """Every path any of these documents marks new: in a 'new:' list. A path the plan or this very document declares new is new wherever it is mentioned, so quoting or discussing it
+    (\"the plan wrote `a.py` without a new: mark\") does not need the marker again."""
+    return {t for text in texts for n in NEW_LIST.finditer(text) for t in re.findall(r"`([^`\n]+)`", n.group(1))}
+
+
+def marked_new(text, m, known=frozenset()):
+    """True when this backticked path is marked new: 'new:' right before it, or declared new in a 'new:' list anywhere in this document or in the approved plan."""
+    return "new:" in text[max(0, m.start() - 12):m.start()].lower() or m.group(1) in known
 
 
 GIT_REFS = ("refs/", "origin/", "upstream/", "remotes/", "heads/", "tags/")  # a git reference such as refs/heads/main is not a file path
@@ -153,11 +157,13 @@ def nonexistent(text, repo):
         return ""
     bad = []
     ws = pathlib.Path(os.environ["SDLC_WORKSPACE"]) if os.environ.get("SDLC_WORKSPACE") else None
+    plan = HERE / "briefs" / "implementation-plan.md"
+    known = declared_new(text, plan.read_text() if plan.is_file() else "")
     for m in PATH.finditer(text):
         tok = m.group(1)
-        if ("/" not in tok and not EXT.search(tok)) or tok.startswith(("/", "http", "~") + GIT_REFS):
+        if ("/" not in tok and not EXT.search(tok)) or tok.startswith(("/", "http", "~") + GIT_REFS) or tok in GENERIC:
             continue
-        if marked_new(text, m) or (pathlib.Path(repo) / tok).exists() or (ws and (ws / tok).exists()):
+        if marked_new(text, m, known) or (pathlib.Path(repo) / tok).exists() or (ws and (ws / tok).exists()):
             continue
         if tok not in bad:
             bad.append(tok)

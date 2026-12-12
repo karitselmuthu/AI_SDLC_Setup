@@ -475,3 +475,18 @@ def test_a_path_in_a_new_list_on_the_same_line_counts_as_new_and_nothing_else_do
     assert "`src/old.py`" in bad and "src/new.py" not in bad  # a path that is not in the list is still caught, even on the same row
     assert "`b.py`" in agent.nonexistent("new: `a.py`\nand edit `b.py`", tmp_path)  # the marker does not reach the next line
     assert "`z.py`" in agent.nonexistent("new: `a.py`. Also see `z.py`", tmp_path)  # it exempts the list after it, not the prose that follows
+
+
+def test_a_path_declared_new_anywhere_in_the_document_or_the_approved_plan_is_new_wherever_it_is_mentioned(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "HERE", tmp_path / "coder")
+    briefs = tmp_path / "coder" / "briefs"
+    briefs.mkdir(parents=True)
+    # the document discusses a path the plan declared new, without repeating the marker (this loop blocked a real inspection three times)
+    chat = "The plan wrote `src/gfsp/data/audit.py` without a mark, and S11 edits `docs/runbook.md`, which S9 creates. Each package gets an `__init__.py`."
+    assert "`src/gfsp/data/audit.py`" in agent.nonexistent(chat, tmp_path) and "`docs/runbook.md`" in agent.nonexistent(chat, tmp_path)
+    assert "__init__.py" not in agent.nonexistent(chat, tmp_path)  # a file name every package has is not a claim about one path
+    (briefs / "implementation-plan.md").write_text("| S2 | new: `src/gfsp/data/audit.py` | x |\n| S9 | new: `docs/runbook.md` |")
+    assert agent.nonexistent(chat, tmp_path) == ""  # the approved plan declares both new
+    own = "Layout: new: `scripts/`, new: `scripts/check.py`. Later: edit `scripts/check.py`, and `scripts/` has no tests."
+    assert agent.nonexistent(own, tmp_path) == ""  # declared new in the same document
+    assert "`other/x.py`" in agent.nonexistent(own + " See `other/x.py`.", tmp_path)  # a path nobody declared new is still caught
