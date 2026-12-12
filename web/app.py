@@ -1051,9 +1051,27 @@ def approved_scope(pid):
     note = pdir(pid) / "architect" / "scope-approval.md"  # the scope file's own status line still says Draft: the approval lives in the ledger, so say it here
     note.parent.mkdir(parents=True, exist_ok=True)  # a project can reach this before the Architect has ever run, so its folder may not exist yet
     note.write_text(f"# Approval of the Work Intake scope\n\nThe product owner approved `approved-scope.md` (sha256 {sha}) on the approvals page. The line inside that file that says "
-                    f"\"Draft, pending the product owner's approval\" is the file's standard wording, written before the approval; the approvals ledger is the record. "
-                    f"Treat the scope in it as approved scope.\n")
+                    f"\"Draft, pending the product owner's approval\" is the file's standard wording, written before the approval; the approvals ledger holds the decision. "
+                    f"The scope in it is the approved scope.\n")  # not "treat ... as approved": the injection pre-scan reads that as an instruction and would list this note as an anomaly
     return [str(f), str(note)]
+
+
+def baseline_approval(pid):
+    """What the approvals ledger says about the Architect's solution baseline, written as a note the next agents can read. The baseline file's own status line says Draft (a model
+    never writes Approved), so an agent that only reads files cannot see that three reviewers approved it. Empty until the handoff step is approved."""
+    briefs, handoff_ok = pdir(pid) / "architect" / "briefs", next((x["status"] == "approved" for x in steps_status(pid, "architect") if x["name"] == "handoff"), False)
+    f, log = briefs / "solution-baseline.md", briefs / "approvals.log"
+    if not (handoff_ok and f.exists() and log.exists()):
+        return []
+    sha = baseline.sha256(f)
+    recs = [r for r in (json.loads(x) for x in log.read_text().splitlines() if x.strip()) if r.get("file") == f.name and r.get("sha256") == sha]
+    if not recs:  # edited since it was approved: the ledger approved different content
+        return []
+    who = "\n".join(f"- {r['reviewer'].split(' (')[0]}" + (f", answered by {r['actor']}" if r.get("actor") else "") for r in recs)
+    note = pdir(pid) / "architect" / "baseline-approval.md"
+    note.write_text(f"# Approval of the solution baseline\n\n`solution-baseline.md` (sha256 {sha}) was approved on the approvals page by:\n\n{who}\n\n"
+                    f"The status line inside that file says \"Draft, pending approval\". That is the file's standard wording, written before the approval; the approvals ledger holds the decision.\n")
+    return [str(note)]
 
 
 def step_args(p, agent, step):
@@ -1148,7 +1166,7 @@ def step_args_rest(p, agent, step, d, src, notes):
             raise ValueError("Paste the approved ticket first (under 'Coder setup').")
         cb, ab = pdir(p["id"]) / "coder" / "briefs", pdir(p["id"]) / "architect" / "briefs"  # the change's design and pull request, when they exist
         more = [str(b / f) for b, f in ((cb, "pull-request.md"), (cb, "change-plan.md"), (ab, "solution-baseline.md")) if (b / f).exists()]
-        return [str(d / "ticket.md"), *more, *repo]
+        return [str(d / "ticket.md"), *more, *baseline_approval(p["id"]), *repo]
     if agent == "qa":
         if step == "scope":
             if not p["ticket"]:
@@ -1164,6 +1182,7 @@ def step_args_rest(p, agent, step, d, src, notes):
         # the ticket cites the architect's requirement IDs, so the approved-or-not baseline and requirements are supplied as design input
         arch = [str(pdir(p["id"]) / "architect" / "briefs" / f) for f in ("solution-baseline.md", "requirements.md", "human-approval.md")
                 if (pdir(p["id"]) / "architect" / "briefs" / f).exists()]
+        arch += baseline_approval(p["id"])
         arch += [str(pdir(p["id"]) / "inputs" / "rework.md")] if (pdir(p["id"]) / "inputs" / "rework.md").exists() else []
         return [str(d / "ticket.md"), *[x for x in src if not x.endswith("project-brief.md")], *arch, *repo]
     if step == "tests":

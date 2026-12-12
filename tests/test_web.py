@@ -1061,3 +1061,37 @@ def test_a_stage_takes_the_arguments_of_its_first_step_and_v2_shows_fewer_coder_
             app.step_args(proj, "qa", first)
         assert str(a.value) == str(b.value)
     assert len(app.steps_status(new(web), "coder")) == 9 and len(app.steps_status(app.load(pid)["id"], "review")) == 10
+
+
+def test_the_baseline_approval_note_comes_from_the_ledger_and_neither_approval_note_looks_like_an_instruction(web, tmp_path, monkeypatch):
+    from sdlc import core
+    from agents.triage import agent as T
+    pid = new(web)
+    briefs = tmp_path / "projects" / pid / "architect" / "briefs"
+    briefs.mkdir(parents=True, exist_ok=True)
+    base = briefs / "solution-baseline.md"
+    base.write_text("# Baseline\n\n## Status\nDraft, pending approval by the account, delivery and architecture reviewers.\n")
+    monkeypatch.setattr(app, "steps_status", lambda p, a: [dict(name="handoff", status="todo")])
+    assert app.baseline_approval(pid) == []  # nothing is claimed before the handoff is approved
+    for role, who in (("Account lead (x)", "alice"), ("Lead solution architect (y)", "bob")):
+        baseline.log_approval(briefs, "handoff", base, role, who)
+    assert app.baseline_approval(pid) == []  # a todo handoff, even with records, is still not approved
+    monkeypatch.setattr(app, "steps_status", lambda p, a: [dict(name="handoff", status="approved")])
+    got = app.baseline_approval(pid)
+    note = pathlib.Path(got[0])
+    text = note.read_text()
+    assert note.name == "baseline-approval.md" and baseline.sha256(base) in text and "- Account lead, answered by alice" in text and "- Lead solution architect, answered by bob" in text
+    assert "Draft, pending approval" in text  # it says why the file still reads Draft
+    base.write_text(base.read_text() + "edited after approval\n")
+    assert app.baseline_approval(pid) == []  # an edited baseline is not the one that was approved
+    tb = tmp_path / "projects" / pid / "triage" / "briefs"
+    tb.mkdir(parents=True)
+    scope = tb / "approved-scope.md"
+    scope.write_text("## In scope: start now\n- README-1: Benchmark\n")
+    baseline.log_approval(tb, "scope", scope, T.PRODUCT)
+    monkeypatch.setattr(app, "steps_status", lambda p, a: [dict(name="scope", status="approved"), dict(name="handoff", status="approved")])
+    notes = [pathlib.Path(x) for x in app.approved_scope(pid)[1:]]
+    base.write_text("# Baseline\n\n## Status\nDraft, pending approval by the account, delivery and architecture reviewers.\n")  # restore the approved content
+    notes += [pathlib.Path(x) for x in app.baseline_approval(pid)]
+    assert [n.name for n in notes] == ["scope-approval.md", "baseline-approval.md"]
+    assert core.flagged(notes) == []  # our own notes must not be read by the injection pre-scan as instructions (that made the Architect list them as anomalies)
