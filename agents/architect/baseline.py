@@ -10,7 +10,7 @@ import pathlib
 import shutil
 from datetime import datetime, timezone
 
-from sdlc import audit
+from sdlc import audit, core
 
 
 def sha256(path):
@@ -62,8 +62,11 @@ def problems(briefs, steps):
     """Why these artifacts cannot be baselined yet. steps: {name: (template, file, reviewer, prior files)}.
     reviewer is one role (str) or several (list): every listed role must have approved the current content."""
     ap, out = latest(briefs), []
+    pending = {pathlib.Path(x[1]).name for x in (core.STAGE["parts"] or [])}  # written earlier in the stage that is running, approved together at its end
     for step, (_, file, reviewer, prior) in steps.items():
         path = pathlib.Path(briefs) / file
+        if file in pending and path.exists():
+            continue
         if not path.exists():
             out.append(f"{file}: not produced (run `{step}`)")
         elif file not in ap:

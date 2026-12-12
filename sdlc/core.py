@@ -497,7 +497,17 @@ def sign(name, out, roles, log, ask=None):
     """The approval loop shared by every agent. Before anyone is asked: if the draft's checks are not met, approval is blocked (set SDLC_BLOCK_UNMET=0 to turn that off) and
     the draft can only be sent back. Then each role is asked in turn; if the same person already approved another role of this step, that role is asked again for someone else
     (set SDLC_SEPARATION=0 to turn that off). `log(role, actor)` records an approval; `ask` is the agent's approve function."""
+    if STAGE["parts"] is not None:  # inside a stage: nobody is asked yet; run_stage asks once for every document of the stage
+        STAGE["parts"].append((name, out, list(roles), log))
+        return True
     ask = ask or approve
+    if blocked(name, out, ask):
+        return False
+    return approve_roles(name, roles, log, ask)
+
+
+def blocked(name, out, ask):
+    """True when the draft's checks are not met: it cannot be approved, the page is told, and any answer sends it back."""
     unmet = completion(name, out)
     if unmet and os.environ.get("SDLC_BLOCK_UNMET", "1") != "0":
         why = "; ".join(unmet)[:160]
@@ -505,7 +515,12 @@ def sign(name, out, roles, log, ask=None):
         trace("approval_blocked", of=name, unmet=unmet)
         audit.log("approval_blocked", RUN.get("agent", "-"), name, "; ".join(unmet)[:200], "checks not met")
         ask(f"BLOCKED: checks not met ({why}). Approval is not possible; send it back")  # the page shows this; any answer sends the draft back
-        return False
+        return True
+    return False
+
+
+def approve_roles(name, roles, log, ask):
+    """Ask each role in turn (with the separation-of-duties rule) and log each approval."""
     done = {}  # person -> the role they approved
     for role in roles:
         label, tries = role, 0
@@ -534,6 +549,28 @@ def sign(name, out, roles, log, ask=None):
         done[actor or role] = role
         log(role, actor)
     return True
+
+
+STAGE = {"parts": None}  # while a stage runs: [(step, file, roles, log)] waiting for the stage's one approval
+
+
+def run_stage(label, steps, ask=None):
+    """Run several steps as one stage (the v2 workflow). Each step writes its own document and runs its own checks exactly as before; the people who must approve are asked
+    once for all of them together, and every document still gets its own approval record, so the evidence is the same as when the steps run one by one. If any document's
+    checks are not met, none is approved. Returns True when everything was approved."""
+    ask = ask or approve
+    STAGE["parts"] = []
+    try:
+        for step in steps:
+            step()
+        parts = STAGE["parts"]
+    finally:
+        STAGE["parts"] = None
+    if any(blocked(name, out, ask) for name, out, _, _ in parts):
+        return False
+    roles = list(dict.fromkeys(r for _, _, rs, _ in parts for r in rs))
+    print(f"STAGE {label}: one approval covers " + ", ".join(pathlib.Path(out).name for _, out, _, _ in parts))
+    return approve_roles(label, roles, lambda role, actor: [lg(role, actor) for _, _, rs, lg in parts if role in rs], ask)
 
 
 def sh(cmd):

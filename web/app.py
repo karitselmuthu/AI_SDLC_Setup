@@ -36,6 +36,7 @@ from agents.qa import agent as qa_agent  # noqa: E402
 from agents.release import agent as release_agent  # noqa: E402
 from agents.sre import agent as sre_agent  # noqa: E402
 from agents.triage import agent as triage_agent  # noqa: E402
+from sdlc import workflow  # noqa: E402
 from agents.review import agent as review_agent  # noqa: E402
 from sdlc import audit  # noqa: E402
 from sdlc import chain  # noqa: E402
@@ -83,7 +84,7 @@ LABELS = {
     "release": {"request": "Receive the release request", "readiness": "Check release readiness", "plan": "Prepare the release plan", "provenance": "Verify artifact and provenance",
                 "config": "Validate target configuration", "promote": "Execute authorized promotion", "monitor": "Monitor rollout health", "rollback": "Roll back or recover",
                 "close": "Close the release"},
-    "triage": {"import": "Import issues", "readiness": "Score readiness", "prioritize": "Prioritize and propose scope", "scope": "Approve scope"},
+    "triage": {"import": "Import issues", "intake": "Import issues and score readiness", "readiness": "Score readiness", "prioritize": "Prioritize and propose scope", "scope": "Approve scope"},
     "sre": {"context": "Service: establish context", "health": "Service: observe health", "risks": "Service: detect risks", "triage": "Incident: triage",
             "recommend": "Incident: recommend actions", "remediate": "Incident: authorized remediation", "updates": "Incident: updates", "recovery": "Incident: recovery and closure",
             "review": "Incident: learn and improve"}}
@@ -136,6 +137,9 @@ def create(data):
     kind = data.get("kind") or "new"
     if kind not in ("new", "existing"):
         raise ValueError("The project is either new or existing.")
+    flow = data.get("workflow") or "v1"
+    if flow not in ("v1", "v2"):
+        raise ValueError("The workflow is v1 (every step) or v2 (grouped stages).")
     preset = data.get("preset") or "full"
     if preset not in PRESETS:
         raise ValueError("Unknown starting point. Choose one of: " + ", ".join(PRESETS) + ".")
@@ -147,7 +151,7 @@ def create(data):
         f"# Project description (supplied by the user)\n\nSource: entered on the web page by the user. Nothing else is known about the client, "
         f"the industry, the environment, the budget or the timeline unless a document says so. Anything not stated here is not known.\n\n## {name}\n\n{desc}\n")
     p = dict(id=pid, name=name, description=desc, kind=kind, created=datetime.now(timezone.utc).isoformat(timespec="seconds"), repo="", ticket=False,
-             checks=[], note="", docs=[dict(name="project-brief.md", kind="source")], run_agents=PRESETS[preset][1])
+             checks=[], note="", docs=[dict(name="project-brief.md", kind="source")], run_agents=PRESETS[preset][1], workflow=flow)
     (d / "project.json").write_text(json.dumps(p, indent=1))
     return p
 
@@ -774,14 +778,15 @@ def steps_status(pid, agent):
     mod, out = MODS[agent], []
     now = upstream(pid, agent) if agent in UPSTREAM_AGENTS else ""
     rows = answer_rows(pid) if now else []
-    for name, (_, file, reviewers, prior) in mod.STEPS.items():
+    for name, stage in stage_table(pid, agent).items():
+        _, file, reviewers, prior = stage["entry"]
         roles = reviewers if isinstance(reviewers, list) else [reviewers]
         briefs = briefs_of(pid, agent, name)
         if briefs is None:
             out.append(dict(name=name, label=LABELS[agent][name], file=file, status="todo", text="Open an incident first", ready=False, produced=False,
                             roles=[dict(role=r, approved=False) for r in roles], skippable=False, suggest="", optional=name in getattr(mod, "OPTIONAL", ())))
             continue
-        code, text = classify(baseline.problems(briefs, {name: mod.STEPS[name]}))
+        code, text = classify(baseline.problems(briefs, {m: mod.STEPS[m] for m in stage["members"]}))
         ready = not baseline.problems(briefs, {s: v for s, v in mod.STEPS.items() if v[1] in prior})
         sha = baseline.latest(briefs).get(file, {}).get("sha256")
         signed = baseline.signed_roles(briefs, file, sha) if sha and (briefs / file).exists() and baseline.sha256(briefs / file) == sha else []
@@ -1007,7 +1012,7 @@ def skip(pid, data):
     if not st["ready"]:
         raise ValueError("An earlier step must be approved first.")
     mod, briefs = MODS[agent], pdir(pid) / agent / "briefs"
-    out = briefs / mod.STEPS[step][1]
+    out = briefs / stage_table(pid, agent)[step]["entry"][1]
     briefs.mkdir(parents=True, exist_ok=True)
     if out.exists():  # whatever was there is kept
         (briefs / "history").mkdir(exist_ok=True)
@@ -1017,6 +1022,11 @@ def skip(pid, data):
     baseline.log_skip(briefs, step, out, name, reason)
     _SUG.clear()
     return {"skipped": step}
+
+
+def stage_table(pid, agent):
+    """The steps this project shows for an agent: every step (workflow v1) or grouped stages (v2). See sdlc/workflow.py."""
+    return workflow.stages(MODS[agent], workflow.profile_of(load(pid)))
 
 
 def counted(st):
@@ -1059,7 +1069,7 @@ def step_args(p, agent, step):
             return notes
         return src + notes + approved_scope(p["id"]) if step == "handoff" else []
     if agent == "triage":
-        if step == "import":
+        if step in ("import", "intake"):
             files = [str(d / x["name"]) for x in p["docs"] if x["kind"] == "issues"]
             review = pdir(p["id"]) / "sre" / "incidents" / (p.get("incident") or "-") / "briefs" / "incident-review.md"
             if not files and not review.exists():
@@ -1313,7 +1323,7 @@ class Manager:
 
     def start(self, pid, agent, step, auto=False, recheck=None):
         with LOCK:
-            if agent not in MODS or step not in MODS[agent].STEPS:
+            if agent not in MODS or step not in stage_table(pid, agent):
                 raise ValueError("Unknown step.")
             if (b := budget_state(pid, load(pid))) and b["level"] == "stop":
                 raise ValueError(f"The project budget of ${b['limit']:.2f} is used up (${b['spent']:.2f} spent). Raise the limit in the project settings to continue.")
@@ -1784,7 +1794,7 @@ class Handler(BaseHTTPRequestHandler):
                 step = (data.get("recheck") or [None])[0] if data.get("recheck") else data.get("step") if data.get("step") not in (None, "next") else (next_step(pid, agent) if agent in MODS else None)
                 if not step:
                     return self._send(400, {"error": "Nothing to run: every step is approved, or the next one is waiting on an earlier step."})
-                pick = [x for x in data.get("recheck") or [] if x in MODS.get(agent, type("M", (), dict(STEPS={}))).STEPS]
+                pick = [x for x in data.get("recheck") or [] if agent in MODS and x in stage_table(pid, agent)]
                 if not MANAGER.active_runs(pid) and MANAGER.everything.get(pid) != "":  # "" means Run everything is still going
                     MANAGER.base[pid] = usage(pid)["total"]  # a new run begins here; a step started inside Run everything keeps its run's start
                 MANAGER.start(pid, agent, step, bool(data.get("auto")), pick[1:] if pick else None)

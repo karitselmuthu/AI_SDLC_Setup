@@ -38,6 +38,7 @@ STEPS = {  # step -> (prompt, output file, reviewers, earlier outputs it builds 
     "prioritize": ("prioritize.md", "triage-plan.md", [PRODUCT], ["issue-readiness.md"]),
     "scope": ("-", "approved-scope.md", [PRODUCT], ["triage-plan.md"]),
 }
+MERGES = {"intake": ("import", "readiness")}  # v2 workflow: these steps run as one stage (sdlc/workflow.py)
 rows, clean = RL.rows, RL.clean
 DECISIONS = ("start now", "next", "defer", "needs detail first")
 FIELDS = {"id": "id", "key": "id", "issue": "id", "title": "title", "summary": "title", "name": "title", "description": "description", "body": "description", "details": "description",
@@ -318,7 +319,11 @@ if __name__ == "__main__":
         sre = args[i + 1]
         del args[i:i + 2]
     cmd, *files = args or [""]
-    if cmd not in STEPS:
-        sys.exit(__doc__ + "Steps: " + ", ".join(STEPS))
+    if cmd not in STEPS and cmd not in MERGES:
+        sys.exit(__doc__ + "Steps: " + ", ".join(STEPS) + ". Stages: " + ", ".join(MERGES))
     with core.traced("triage", cmd, [*files, *([sre] if sre else [])]):
-        {"import": lambda: run_import(files, sre), "readiness": run_readiness, "prioritize": run_prioritize, "scope": run_scope}[cmd]()
+        if cmd == "intake":  # import and readiness, one approval for both documents
+            if not core.run_stage("intake", [lambda: run_import(files, sre), run_readiness], ask=C.approve):
+                print("Not approved. Fix the cause and run this stage again.")
+        else:
+            {"import": lambda: run_import(files, sre), "readiness": run_readiness, "prioritize": run_prioritize, "scope": run_scope}[cmd]()

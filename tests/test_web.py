@@ -1031,3 +1031,19 @@ def test_timing_adds_reruns_counts_send_backs_leaves_out_interrupted_elapsed_and
     assert t["review"]["elapsed"] == 600  # side by side, so the agent's elapsed time is the span, not 900
     assert app.project_view(pid)["timing"]["architect"]["steps"]["design"]["runs"] == 2
     assert app.timing(new(web)) == {}  # a project that has not run anything
+
+
+def test_a_v2_project_shows_grouped_stages_and_a_v1_project_still_shows_every_step(web):
+    old = new(web)
+    st, p = web("POST", "/api/projects", dict(name="Grouped project", description="Shows the grouped workflow stages.", workflow="v2"))
+    assert st == 200 and p["workflow"] == "v2"
+    names = lambda pid: [s["name"] for s in app.steps_status(pid, "triage")]
+    assert names(old) == ["import", "readiness", "prioritize", "scope"] and app.load(old)["workflow"] == "v1"
+    assert names(p["id"]) == ["intake", "prioritize", "scope"]
+    t = view(web, p["id"])["tracks"]["triage"]
+    assert t["total"] == 3 and t["steps"][0]["label"] == "Import issues and score readiness" and t["next"] == "intake"
+    assert view(web, old)["tracks"]["triage"]["total"] == 4
+    with pytest.raises(ValueError, match="Unknown step"):
+        app.MANAGER.start(old, "triage", "intake")  # the grouped stage does not exist in a v1 project
+    st, err = web("POST", "/api/projects", dict(name="Bad flow", description="Asks for a workflow that does not exist.", workflow="v3"))
+    assert st == 400 and "v1" in err["error"]
