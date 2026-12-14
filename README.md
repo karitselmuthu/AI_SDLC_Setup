@@ -1,6 +1,8 @@
 # AI SDLC Setup
 
-[![ci](https://github.com/karitselmuthu/AI_SDLC_Setup/actions/workflows/ci.yml/badge.svg)](https://github.com/karitselmuthu/AI_SDLC_Setup/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/karitselmuthu/AI_SDLC_Setup/ci.yml?branch=main&style=flat-square&label=CI&labelColor=000000)](https://github.com/karitselmuthu/AI_SDLC_Setup/actions/workflows/ci.yml)
+[![Python tested](https://img.shields.io/badge/Python-3.9%20%7C%203.12-2ea44f?style=flat-square&labelColor=000000)](.github/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f?style=flat-square&labelColor=000000)](LICENSE)
 
 AI agents that take a piece of work through the software lifecycle, **with a person approving at every gate**. Nothing an agent writes is final:
 every output is a draft, and only a named human reviewer can approve it (or send it back with feedback).
