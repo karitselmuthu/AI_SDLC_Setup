@@ -98,6 +98,28 @@ The coverage checks are plain code, not prompts. For example, the design must tr
 ![Where code is scanned: the injection pre-scan of inputs, the Coder's diff scanner, Review security, Release provenance and configuration checks and the SRE evidence scan; checks under every agent; and the scanners that are not built (dependency vulnerabilities, static analysis, container images, infrastructure-as-code policy, dynamic testing, SBOM and licence).](docs/images/scans-and-vulnerabilities.svg)
 *Scans and checks in run order, and the standard scanners this setup does not have. The built ones are plain code except Review security (a model, read-only).*
 
+#### DevSecOps coverage matrix
+
+What is built into the agents, what has only been run by hand, and what is not covered. "Built" means the agents run it on every project; "by hand" means a person ran an outside tool once and it is not part of any step.
+
+| Control | Built into the agents | Run by hand on this repo (2026-12-14) | Not covered |
+|---|---|---|---|
+| Prompt injection in inputs | **Built.** Pre-scan of supplied text for instruction-like lines; the output must list them under `## Source-document anomalies` | | |
+| Secrets in code | **Built.** Coder `diffscan.py` on the added lines (key formats, credential-looking assignments, `.env` and `*.pem` files), always masked; Release masks secrets in commands, logs and reports | gitleaks: 31 hits, all fake test keys or compiled `.pyc` copies, none real | |
+| Secrets access | **Built.** Deny list for every agent (secrets and CI config); Release checks that configuration is present, never reads values | | |
+| Static analysis (SAST) | Review `security` step (a model, read-only, advisory); Coder adapters run the project's own lint (`ruff`, `eslint` and so on) when configured | semgrep `p/default`: 8 results, none confirmed high. The main surface is four `shell=True` calls (`sdlc/core.py`, `agents/coder/agent.py`, `agents/coder/adapters.py`, `agents/release/agent.py`) | A scanner run by the agents |
+| Dependency vulnerabilities (SCA) | | trivy: 0 results | **Not built.** No agent runs it |
+| Infrastructure as code | Coder runs `tflint` and `checkov` for Terraform projects when the project configures them; Review reads Terraform, Dockerfile, Helm and CI files | trivy config: one Dockerfile runs as root (in a generated project folder, not tracked by git) | Policy checks for other IaC types |
+| Container images | | | **Not built.** |
+| Dynamic testing (DAST) | | | **Not built.** QA lists performance, accessibility and security tools as gaps for a person, never as passed |
+| SBOM and licence | | | **Not built.** |
+| CI supply chain | | Two GitHub Actions pinned to a tag, not a commit (`.github/workflows/ci.yml`) | Pinning to commit SHAs |
+| Approvals and audit | **Built.** One approval per role, one person cannot approve two roles (unless `SDLC_SEPARATION=0`), hash-chained audit log, spend cap per call | | |
+| Release provenance and configuration | **Built.** Provenance and configuration checks before release | | Signing of artifacts |
+| Runtime (CSPM, CWPP, CIEM) | SRE evidence scan reads supplied evidence only | | **Out of scope.** These run in the cloud account, not here |
+
+Run the manual scan with the `devsecops-scan` skill, or `bash ~/.claude/skills/devsecops-scan/scripts/run_scans.sh .` (needs gitleaks, semgrep and trivy; reports go to `.security-reports/`, which is not git-ignored). A clean scan is not proof of security: it covers only the categories that it ran.
+
 - **Read-only architect.** The architect agent can read, search and open PDFs and images. It cannot edit files or run commands.
 - **Never invent.** Every template tells the agent to write "Not stated" instead of guessing. Values it proposes itself are marked "Proposed".
 - **Evidence or confirm.** Claims about the bidder are cited to a document or marked `[CONFIRM: ...]`. Expired or indicative quotes are never treated as confirmed.
