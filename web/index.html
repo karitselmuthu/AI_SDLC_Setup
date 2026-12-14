@@ -289,6 +289,7 @@ table.usage td:not(:first-child),table.usage th:not(:first-child){text-align:rig
       <div><label for="nKind">New or existing?</label><select id="nKind"><option value="new">New: starting from an idea</option><option value="existing">Existing: a live system with a backlog</option></select></div>
     </div>
     <label for="nPreset">What do you already have?</label><select id="nPreset"><option value="full">Full run: every stage</option><option value="repo">I only have a repository: use-case audit and QA</option><option value="ticket">I have a ticket and a repository: Coder, QA and Review</option><option value="docs">I only have documents: Work Intake and Architect</option></select>
+    <label for="nFlow">Workflow</label><select id="nFlow"><option value="v1">v1: every step, one approval per step (the proven flow)</option><option value="v2">v2: grouped stages, one approval per stage (newer, less tested)</option></select>
     <label for="nDesc">Project information</label>
     <textarea id="nDesc" style="min-height:160px" placeholder="What does it do, for whom, in which industry? Constraints, systems it must connect to, budget or deadline if you know them."></textarea>
     <label for="nFiles">Supporting documents (optional: RFP, notes, diagrams, standards)</label><input id="nFiles" type="file" multiple>
@@ -470,7 +471,7 @@ async function select(id){cur=id;view=null;openAgent=null;needKey=handKey="";set
 $("newBtn").onclick=showNew;
 $("pdesc").onclick=()=>$("pdesc").classList.toggle("open");
 $("hdrStatus").onclick=()=>$("needs").scrollIntoView({behavior:"smooth",block:"start"});
-$("createBtn").onclick=async()=>{$("nErr").textContent="";try{const p=await api("POST","/api/projects",{name:$("nName").value,description:$("nDesc").value,kind:$("nKind").value,preset:$("nPreset").value});
+$("createBtn").onclick=async()=>{$("nErr").textContent="";try{const p=await api("POST","/api/projects",{name:$("nName").value,description:$("nDesc").value,kind:$("nKind").value,preset:$("nPreset").value,workflow:$("nFlow").value});
  for(const f of $("nFiles").files)await upload(p.id,f,"source");$("nName").value=$("nDesc").value="";$("nFiles").value="";await select(p.id)}catch(e){$("nErr").textContent=e.message}};
 async function upload(id,f,kind){const text=/\.(md|txt|csv|json|ya?ml|html)$/i.test(f.name);let body={name:f.name,kind};
  if(text)body.text=await f.text();else body.b64=await new Promise(res=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(",")[1]);r.readAsDataURL(f)});return api("POST",`/api/projects/${id}/docs`,body)}

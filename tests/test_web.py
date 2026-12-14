@@ -1095,3 +1095,9 @@ def test_the_baseline_approval_note_comes_from_the_ledger_and_neither_approval_n
     notes += [pathlib.Path(x) for x in app.baseline_approval(pid)]
     assert [n.name for n in notes] == ["scope-approval.md", "baseline-approval.md"]
     assert core.flagged(notes) == []  # our own notes must not be read by the injection pre-scan as instructions (that made the Architect list them as anomalies)
+
+
+def test_the_new_project_form_offers_v1_and_v2_and_sends_the_choice():
+    html = (pathlib.Path(app.__file__).parent / "index.html").read_text()
+    assert '<select id="nFlow"><option value="v1">' in html and '<option value="v2">' in html  # v1 is listed first, so it is the default
+    assert 'workflow:$("nFlow").value' in html
