@@ -1,5 +1,5 @@
 # AI SDLC Setup
-[![Top language](https://img.shields.io/github/languages/top/karitselmuthu/AI_SDLC_Setup?style=flat-square)](https://github.com/karitselmuthu/AI_SDLC_Setup/languages)
+**Languages:** [![Python 93.6%](https://img.shields.io/badge/Python-93.6%25-3776AB?style=flat-square)](https://github.com/karitselmuthu/AI_SDLC_Setup/languages) [![HTML 6.4%](https://img.shields.io/badge/HTML-6.4%25-E34F26?style=flat-square)](https://github.com/karitselmuthu/AI_SDLC_Setup/languages) [![Dockerfile 0.0%](https://img.shields.io/badge/Dockerfile-0.0%25-2496ED?style=flat-square)](https://github.com/karitselmuthu/AI_SDLC_Setup/languages)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/karitselmuthu/AI_SDLC_Setup/ci.yml?branch=main&style=flat-square&label=CI&labelColor=000000)](https://github.com/karitselmuthu/AI_SDLC_Setup/actions/workflows/ci.yml)
 [![Python tested](https://img.shields.io/badge/Python-3.9%20%7C%203.12-2ea44f?style=flat-square&labelColor=000000)](.github/workflows/ci.yml)
