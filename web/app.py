@@ -1567,6 +1567,12 @@ def handoff_decision(pid, data):
 
 # ------------------------------------------------------------------------------------------------ http
 
+CLEAR_COOKIE = {"Set-Cookie": "sdlc_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"}
+POST_ROUTES = {"/api/login": "_login", "/api/logout": "_logout", "/api/setup": "_setup", "/api/password": "_password", "/api/logout-all": "_logout_all", "/api/delegations": "_delegate", "/api/operator-token": "_operator_token", "/api/users": "_add_user", "/api/projects": "_new_project"}
+POST_PATTERNS = [(r"/api/delegations/([0-9a-f]+)/revoke", "_revoke"), (r"/api/users/([^/]+)/access", "_user_access"), (r"/api/users/([^/]+)/(disable|enable|password)", "_user_change"), (r"/api/projects/([^/]+)/(docs|settings|run|run-everything|respond|stop|handoff-decision|skip|incident|dispositions|rework|release-preview)", "_project")]
+PROJECT_ACTIONS = {"docs": add_doc, "settings": settings, "skip": skip, "dispositions": save_dispositions, "incident": incident_action, "handoff-decision": handoff_decision}  # actions that only call one function
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "sdlc-web"
 
@@ -1737,150 +1743,154 @@ class Handler(BaseHTTPRequestHandler):
         try:
             data = json.loads(self.rfile.read(n) or b"{}")
             u = urlparse(self.path).path
-            if u == "/api/login":
-                return self._login(data)
-            if u == "/api/logout":
-                users.logout(self._session_token())
-                return self._send(200, {"ok": True}, headers={"Set-Cookie": "sdlc_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})
-            if u == "/api/setup":
-                return self._setup(data)
-            if u == "/api/password":
-                if not self.user:
-                    raise PermissionError("Sign in first.")
-                users.change_password(self.user["name"], data.get("old", ""), data.get("new", ""))
-                audit.log("user", self.user["name"], "changed own password", self.user["name"], "")
-                return self._login({"username": self.user["name"], "password": data.get("new", "")})
-            if u == "/api/logout-all":
-                if not self.user:
-                    raise PermissionError("Sign in first.")
-                users.logout_all(self.user["name"])
-                audit.log("user", self.user["name"], "signed out everywhere", self.user["name"], "")
-                return self._send(200, {"ok": True}, headers={"Set-Cookie": "sdlc_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})
-            if u == "/api/delegations":
-                to = data.get("to", "")
-                frm = data.get("from") if (users.exists() and self.user and self.user["kind"] == "admin") or self.source == "operator" else (self.user or {}).get("name")
-                if not frm:
-                    raise PermissionError("Sign in as an approver, or as an administrator to arrange a backup for someone.")
-                row = users.delegate(frm, to, data.get("until", ""), data.get("reason", ""), self.who())
-                audit.log("user", self.who(), "delegate", f"{row['frm']} to {row['to']}", f"until {row['until']}: {row['reason']}")
-                return self._send(200, row)
-            m = re.fullmatch(r"/api/delegations/([0-9a-f]+)/revoke", u)
-            if m:
-                d = next((x for x in users.delegations() if x["id"] == m.group(1)), None)
-                if not d:
-                    raise KeyError("no such delegation")
-                mine = self.user and self.user["name"] in (d["frm"], d["to"])
-                if not (mine or self.source == "operator" or (self.user and self.user["kind"] == "admin")):
-                    raise PermissionError("Only the person who delegated, the person who received it, or an administrator can revoke it.")
-                users.revoke(d["id"], self.who())
-                audit.log("user", self.who(), "revoke delegation", f"{d['frm']} to {d['to']}", "")
-                return self._send(200, {"ok": True})
-            if u == "/api/operator-token":
-                if not (self.user and self.user["kind"] == "admin"):
-                    raise PermissionError("Only a signed-in administrator can issue the operator token.")
-                token = issue_operator_token()
-                audit.log("user", self.user["name"], "issued the operator token", "operator", "the previous token no longer works")
-                return self._send(200, {"token": token, "note": "Shown once. Scripts send it as the X-Token header. It stops working at the next server start, or when a new one is issued."})
-            if u == "/api/users":
-                self._need_admin()
-                kind, projects = data.get("kind"), data.get("projects")
-                for x in projects or []:
-                    pdir(x)  # a project list may only name projects that exist
-                made = users.add(data.get("name", ""), data.get("password", ""), kind == "admin", data.get("agent") or None, temporary=True, viewer=kind == "viewer",
-                                 roles=data.get("roles"), projects=projects, email=data.get("email"))
-                audit.log("user", self.who(), "create", made["name"], f"{made['kind']} {made['agent'] or ''} roles={made['roles'] or 'all'} projects={made['projects'] if made['projects'] is not None else 'all'}".strip())
-                retire_operator_token_file()
-                return self._send(200, made)
-            m = re.fullmatch(r"/api/users/([^/]+)/access", u)
-            if m:
-                self._need_admin()
-                for x in data.get("projects") or []:
-                    pdir(x)
-                kw = {k: data[k] for k in ("roles", "projects") if k in data}
-                out = users.set_access(m.group(1), **kw)
-                audit.log("user", self.who(), "access", m.group(1), f"roles={out['roles'] or 'all'} projects={out['projects'] if out['projects'] is not None else 'all'}")
-                return self._send(200, out)
-            m = re.fullmatch(r"/api/users/([^/]+)/(disable|enable|password)", u)
-            if m:
-                self._need_admin()
-                name, what = m.groups()
-                out = users.set_password(name, data.get("password", ""), temporary=True) if what == "password" else users.set_disabled(name, what == "disable")
-                audit.log("user", self.who(), what, name, "")
-                return self._send(200, out)
-            if u == "/api/projects":
-                self._need_admin()
-                return self._send(200, create(data))
-            m = re.fullmatch(r"/api/projects/([^/]+)/(docs|settings|run|run-everything|respond|stop|handoff-decision|skip|incident|dispositions|rework|release-preview)", u)
-            if not m:
-                return self._send(404, {"error": "Not found."})
-            pid, act = m.groups()
-            pdir(pid)
-            if act != "respond":
-                self._need_admin()  # answering an approval prompt is the only thing an agent user may do
-            if act == "docs":
-                return self._send(200, add_doc(pid, data))
-            if act == "settings":
-                return self._send(200, settings(pid, data))
-            if act == "skip":
-                return self._send(200, skip(pid, data))
-            if act == "release-preview":
-                return self._send(200, release_preview(pid))
-            if act == "run-everything":
-                MANAGER.run_everything(pid, data.get("agents"))
-                audit.log("run", self.source, "start", "run-everything", MANAGER.everything.get(pid) or "started", where=pdir(pid) / "audit.jsonl")
-                return self._send(200, {"note": MANAGER.everything.get(pid)})
-            if act == "rework":
-                return self._send(200, rework(pid, self.source))
-            if act == "dispositions":
-                return self._send(200, save_dispositions(pid, data))
-            if act == "incident":
-                return self._send(200, incident_action(pid, data))
-            if act == "run":
-                agent = data.get("agent")
-                step = (data.get("recheck") or [None])[0] if data.get("recheck") else data.get("step") if data.get("step") not in (None, "next") else (next_step(pid, agent) if agent in MODS else None)
-                if not step:
-                    return self._send(400, {"error": "Nothing to run: every step is approved, or the next one is waiting on an earlier step."})
-                pick = [x for x in data.get("recheck") or [] if agent in MODS and x in stage_table(pid, agent)]
-                if not MANAGER.active_runs(pid) and MANAGER.everything.get(pid) != "":  # "" means Run everything is still going
-                    MANAGER.base[pid] = usage(pid)["total"]  # a new run begins here; a step started inside Run everything keeps its run's start
-                MANAGER.start(pid, agent, step, bool(data.get("auto")), pick[1:] if pick else None)
-                audit.log("run", self.source, "start", f"{agent}:{step}", "auto" if data.get("auto") else "manual", where=pdir(pid) / "audit.jsonl")
-                return self._send(200, {"started": step})
-            run = MANAGER.current(pid)
-            if act == "respond":
-                if users.exists() and self.source != "operator" and self.user["kind"] == "viewer":
-                    raise PermissionError("A viewer can read but not approve or send back.")
-                if data.get("answer") not in ("y", "n") or not run:
-                    raise ValueError("Nothing is waiting for an answer.")
-                if data["answer"] == "n" and not (data.get("feedback") or "").strip():
-                    raise ValueError("Say what should change when you send a draft back.")
-                role = (run.pending or {}).get("role", "")
-                if users.exists() and self.source != "operator":
-                    blocked = role.startswith("BLOCKED")  # a blocked prompt can only be sent back, whoever answers it
-                    # a blocked prompt can only be sent back, so which role it names does not matter; check against the user's own first role (or a delegator's)
-                    basis = users.basis(self.user, run.agent, role, pid) if not blocked else next((b for b in [users.basis(self.user, run.agent, r, pid) for r in (self.user.get("roles") or [""])] + [users.basis(self.user, run.agent, "", pid)] if b is not None), None)
-                    if basis is None:
-                        raise PermissionError(f"Your account ({users.label(self.user)}) cannot answer this prompt ({users.short(role) or 'no role'}, {run.agent} agent).")
-                    declared = self.user["name"] + (f" for {basis}" if basis else "")  # proven by the sign-in, not typed; "for" names the person whose delegation is used
-                else:
-                    declared = data.get("approver") or ""
-                run.respond(data["answer"], data.get("feedback") or "", self.source, declared)
-                record_answer(pid, run, role, data["answer"], self.source, declared)
-                return self._send(200, {"ok": True})
-            if act == "stop":
-                MANAGER.everything.pop(pid, None)
-                MANAGER.only.pop(pid, None)
-                for q in MANAGER.active_runs(pid):
-                    q.auto = False
-                    q.stop()
-                return self._send(200, {"ok": True})
-            return self._send(200, handoff_decision(pid, data))
+            if u in POST_ROUTES:
+                return getattr(self, POST_ROUTES[u])(data)
+            for rx, handler in POST_PATTERNS:
+                if m := re.fullmatch(rx, u):
+                    return getattr(self, handler)(data, *m.groups())
+            return self._send(404, {"error": "Not found."})
         except PermissionError as e:
             self._send(403, {"error": str(e)})
         except KeyError as e:
             self._send(404, {"error": str(e).strip("'\"")})
         except (ValueError, OSError, json.JSONDecodeError) as e:
             self._send(400, {"error": str(e)})
+
+    # ---- POST handlers: one method per route (POST_ROUTES and POST_PATTERNS map paths to them) -----------------------------------------
+
+    def _logout(self, data):
+        users.logout(self._session_token())
+        return self._send(200, {"ok": True}, headers=CLEAR_COOKIE)
+
+    def _password(self, data):
+        if not self.user:
+            raise PermissionError("Sign in first.")
+        users.change_password(self.user["name"], data.get("old", ""), data.get("new", ""))
+        audit.log("user", self.user["name"], "changed own password", self.user["name"], "")
+        return self._login({"username": self.user["name"], "password": data.get("new", "")})
+
+    def _logout_all(self, data):
+        if not self.user:
+            raise PermissionError("Sign in first.")
+        users.logout_all(self.user["name"])
+        audit.log("user", self.user["name"], "signed out everywhere", self.user["name"], "")
+        return self._send(200, {"ok": True}, headers=CLEAR_COOKIE)
+
+    def _delegate(self, data):
+        to = data.get("to", "")
+        frm = data.get("from") if (users.exists() and self.user and self.user["kind"] == "admin") or self.source == "operator" else (self.user or {}).get("name")
+        if not frm:
+            raise PermissionError("Sign in as an approver, or as an administrator to arrange a backup for someone.")
+        row = users.delegate(frm, to, data.get("until", ""), data.get("reason", ""), self.who())
+        audit.log("user", self.who(), "delegate", f"{row['frm']} to {row['to']}", f"until {row['until']}: {row['reason']}")
+        return self._send(200, row)
+
+    def _operator_token(self, data):
+        if not (self.user and self.user["kind"] == "admin"):
+            raise PermissionError("Only a signed-in administrator can issue the operator token.")
+        token = issue_operator_token()
+        audit.log("user", self.user["name"], "issued the operator token", "operator", "the previous token no longer works")
+        return self._send(200, {"token": token, "note": "Shown once. Scripts send it as the X-Token header. It stops working at the next server start, or when a new one is issued."})
+
+    def _add_user(self, data):
+        self._need_admin()
+        kind, projects = data.get("kind"), data.get("projects")
+        for x in projects or []:
+            pdir(x)  # a project list may only name projects that exist
+        made = users.add(data.get("name", ""), data.get("password", ""), kind == "admin", data.get("agent") or None, temporary=True, viewer=kind == "viewer",
+                         roles=data.get("roles"), projects=projects, email=data.get("email"))
+        audit.log("user", self.who(), "create", made["name"], f"{made['kind']} {made['agent'] or ''} roles={made['roles'] or 'all'} projects={made['projects'] if made['projects'] is not None else 'all'}".strip())
+        retire_operator_token_file()
+        return self._send(200, made)
+
+    def _new_project(self, data):
+        self._need_admin()
+        return self._send(200, create(data))
+
+    def _revoke(self, data, did):
+        d = next((x for x in users.delegations() if x["id"] == did), None)
+        if not d:
+            raise KeyError("no such delegation")
+        mine = self.user and self.user["name"] in (d["frm"], d["to"])
+        if not (mine or self.source == "operator" or (self.user and self.user["kind"] == "admin")):
+            raise PermissionError("Only the person who delegated, the person who received it, or an administrator can revoke it.")
+        users.revoke(d["id"], self.who())
+        audit.log("user", self.who(), "revoke delegation", f"{d['frm']} to {d['to']}", "")
+        return self._send(200, {"ok": True})
+
+    def _user_access(self, data, name):
+        self._need_admin()
+        for x in data.get("projects") or []:
+            pdir(x)
+        kw = {k: data[k] for k in ("roles", "projects") if k in data}
+        out = users.set_access(name, **kw)
+        audit.log("user", self.who(), "access", name, f"roles={out['roles'] or 'all'} projects={out['projects'] if out['projects'] is not None else 'all'}")
+        return self._send(200, out)
+
+    def _user_change(self, data, name, what):
+        self._need_admin()
+        out = users.set_password(name, data.get("password", ""), temporary=True) if what == "password" else users.set_disabled(name, what == "disable")
+        audit.log("user", self.who(), what, name, "")
+        return self._send(200, out)
+
+    def _project(self, data, pid, act):
+        pdir(pid)
+        if act != "respond":
+            self._need_admin()  # answering an approval prompt is the only thing an agent user may do
+        if act in PROJECT_ACTIONS:
+            return self._send(200, PROJECT_ACTIONS[act](pid, data))
+        if act == "release-preview":
+            return self._send(200, release_preview(pid))
+        if act == "rework":
+            return self._send(200, rework(pid, self.source))
+        return getattr(self, "_" + act.replace("-", "_"))(data, pid)
+
+    def _run_everything(self, data, pid):
+        MANAGER.run_everything(pid, data.get("agents"))
+        audit.log("run", self.source, "start", "run-everything", MANAGER.everything.get(pid) or "started", where=pdir(pid) / "audit.jsonl")
+        return self._send(200, {"note": MANAGER.everything.get(pid)})
+
+    def _run(self, data, pid):
+        agent = data.get("agent")
+        step = (data.get("recheck") or [None])[0] if data.get("recheck") else data.get("step") if data.get("step") not in (None, "next") else (next_step(pid, agent) if agent in MODS else None)
+        if not step:
+            return self._send(400, {"error": "Nothing to run: every step is approved, or the next one is waiting on an earlier step."})
+        pick = [x for x in data.get("recheck") or [] if agent in MODS and x in stage_table(pid, agent)]
+        if not MANAGER.active_runs(pid) and MANAGER.everything.get(pid) != "":  # "" means Run everything is still going
+            MANAGER.base[pid] = usage(pid)["total"]  # a new run begins here; a step started inside Run everything keeps its run's start
+        MANAGER.start(pid, agent, step, bool(data.get("auto")), pick[1:] if pick else None)
+        audit.log("run", self.source, "start", f"{agent}:{step}", "auto" if data.get("auto") else "manual", where=pdir(pid) / "audit.jsonl")
+        return self._send(200, {"started": step})
+
+    def _respond(self, data, pid):
+        run = MANAGER.current(pid)
+        if users.exists() and self.source != "operator" and self.user["kind"] == "viewer":
+            raise PermissionError("A viewer can read but not approve or send back.")
+        if data.get("answer") not in ("y", "n") or not run:
+            raise ValueError("Nothing is waiting for an answer.")
+        if data["answer"] == "n" and not (data.get("feedback") or "").strip():
+            raise ValueError("Say what should change when you send a draft back.")
+        role = (run.pending or {}).get("role", "")
+        if users.exists() and self.source != "operator":
+            blocked = role.startswith("BLOCKED")  # a blocked prompt can only be sent back, whoever answers it
+            # a blocked prompt can only be sent back, so which role it names does not matter; check against the user's own first role (or a delegator's)
+            basis = users.basis(self.user, run.agent, role, pid) if not blocked else next((b for b in [users.basis(self.user, run.agent, r, pid) for r in (self.user.get("roles") or [""])] + [users.basis(self.user, run.agent, "", pid)] if b is not None), None)
+            if basis is None:
+                raise PermissionError(f"Your account ({users.label(self.user)}) cannot answer this prompt ({users.short(role) or 'no role'}, {run.agent} agent).")
+            declared = self.user["name"] + (f" for {basis}" if basis else "")  # proven by the sign-in, not typed; "for" names the person whose delegation is used
+        else:
+            declared = data.get("approver") or ""
+        run.respond(data["answer"], data.get("feedback") or "", self.source, declared)
+        record_answer(pid, run, role, data["answer"], self.source, declared)
+        return self._send(200, {"ok": True})
+
+    def _stop(self, data, pid):
+        MANAGER.everything.pop(pid, None)
+        MANAGER.only.pop(pid, None)
+        for q in MANAGER.active_runs(pid):
+            q.auto = False
+            q.stop()
+        return self._send(200, {"ok": True})
 
 
 # Extra host names the page may be reached by, for example the public name of a tunnel
