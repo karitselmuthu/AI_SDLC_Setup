@@ -562,16 +562,34 @@ def approval_policy():
     return dict(sample_rate=rate, steps=steps)
 
 
+RISKS = ("low", "medium", "high")
+
+
+def delivery_risk():
+    """SDLC_RISK: the risk of the work being delivered, from the approved Work Intake scope (the page sets it). Unset means medium: without an approved risk,
+    automatic steps are only sampled."""
+    r = (os.environ.get("SDLC_RISK") or "medium").strip().lower()
+    if r not in RISKS:
+        sys.exit(f"SDLC_RISK must be one of {', '.join(RISKS)}, not {r!r}.")
+    return r
+
+
 def policy_tier(steps):
     """How the approval of these steps (one step, or every step of a v2 stage) is decided now: the strictest of their tiers. "human" when there is no policy,
-    no traced run, a decision gate among them, or a step whose checks did not pass in this run. A "sampled" step drawn for a person is "human" too."""
+    no traced run, a decision gate among them, or a step whose checks did not pass in this run. The delivery risk then applies: high asks a person for every
+    step, medium treats "auto" as "sampled", low uses the file as written. A "sampled" step drawn for a person is "human" too."""
     p, agent = approval_policy(), RUN.get("agent")
     if not p or not agent:
         return "human"
     checked = RUN.get("checked", {})
     if any(f"{agent}:{s}" in DECISION_GATES or checked.get(s) is not True for s in steps):
         return "human"
+    risk = delivery_risk()
+    if risk == "high":
+        return "human"
     tier = max((p["steps"].get(f"{agent}:{s}", "human") for s in steps), key=TIERS.index)
+    if risk == "medium" and tier == "auto":
+        tier = "sampled"
     if tier == "sampled" and random.random() < p["sample_rate"]:
         trace("approval_sampled", steps=list(steps), rate=p["sample_rate"])
         return "human"
@@ -615,8 +633,8 @@ def approve_roles(name, roles, log, ask, steps=None):
         actor = "auto:local" if tier == "local" else "auto:policy"
         for role in roles:
             trace("approval_requested", role=role)
-            trace("approval_asked", role=role, approved=True, actor=actor, source="auto", **({} if tier == "local" else {"tier": tier}))
-            audit.log("auto_approval", actor, name, role, "checks met; no human sign-off" + ("" if tier == "local" else f" (policy tier {tier})"))
+            trace("approval_asked", role=role, approved=True, actor=actor, source="auto", **({} if tier == "local" else {"tier": tier, "risk": delivery_risk()}))
+            audit.log("auto_approval", actor, name, role, "checks met; no human sign-off" + ("" if tier == "local" else f" (policy tier {tier}, risk {delivery_risk()})"))
             log(role, actor)
         return True
     done = {}  # person -> the role they approved

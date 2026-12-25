@@ -1,5 +1,5 @@
 {
- "note": "Which steps may advance without a person when their checks pass. auto: always; sampled: except a random share (sample_rate) that still goes to a person; a step not listed asks a person. The decision gates in sdlc/core.py (DECISION_GATES) always ask a person, whatever this file says. A starting point to tune from the wait-time and unmet-check metrics, not a measured result.",
+ "note": "Which steps may advance without a person when their checks pass. auto: always; sampled: except a random share (sample_rate) that still goes to a person; a step not listed asks a person. The decision gates in sdlc/core.py (DECISION_GATES) always ask a person, whatever this file says. The delivery risk (SDLC_RISK, from the approved Work Intake scope) applies on top: high asks a person for every step, medium treats auto as sampled, low uses this file as written. A starting point to tune from the wait-time and unmet-check metrics, not a measured result.",
  "sample_rate": 0.2,
  "steps": {
   "triage:import": "auto",

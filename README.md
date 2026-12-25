@@ -269,8 +269,14 @@ advanced automatically, even with `SDLC_BLOCK_UNMET=0`; a v2 stage takes the str
 a `sample_rate` outside 0 to 1 stops the run instead of approving anything. Promotion and remediation authorizations are separate prompts that ignore the policy.
 
 The shipped file leaves 14 of the 64 steps with a person: the decision gates plus the Architect's qualify, design and economics, and the SRE incident steps (triage,
-recommend, review). A typical enhancement (Work Intake, Coder, QA, Review, Release) then has five human decisions plus the sampled share. It is a starting point, not a
+recommend, review). A typical low-risk enhancement (Work Intake, Coder, QA, Review, Release) then has five human decisions plus the sampled share. It is a starting point, not a
 measured result: tune it with the wait-time and unmet-check figures in **Metrics**.
+
+**Delivery risk** (`SDLC_RISK`: low, medium or high) adjusts the policy for the work being delivered. Work Intake gives each issue a risk tier by fixed rules
+(the `readiness` step's Risk column) and the approved scope records the delivery risk, the highest tier of the issues started now; approving the scope confirms it, and
+the page passes it to every later run of that project. **High**: every step asks a person, as if there were no policy. **Medium**: `auto` steps are treated as
+`sampled`. **Low**: the file as written. Without an approved scope (or `SDLC_RISK`) the risk is medium, so automatic steps are only sampled. An unknown value stops the
+run. Automatic approvals record the risk they were made under.
 
 ### Evaluation (`evals/`)
 
@@ -372,9 +378,9 @@ The Plan stage: it scores how ready each issue is and proposes an order. **The p
 | # | Step | What happens | Output | Model? |
 |---|---|---|---|---|
 | 1 | `import` | Reads issues from csv, json or markdown files, and the follow-up actions of an SRE incident review (`--sre-review`), without changing them. Duplicates, untitled rows and unreadable files are listed | `issue-register.md` (+ `issues.json`, hashed) | no |
-| 2 | `readiness` | Scores every issue out of 100 by fixed rules (description, testable acceptance criteria, title, scope, dependencies, requester, no open questions) and lists what is missing. Vague criteria such as "fast" do not count | `issue-readiness.md` | no |
+| 2 | `readiness` | Scores every issue out of 100 by fixed rules (description, testable acceptance criteria, title, scope, dependencies, requester, no open questions) and lists what is missing. Vague criteria such as "fast" do not count. It also gives each issue a **risk tier**: high when it mentions security, sign-in, permissions, secrets, payments, personal data, migrations, schema, production or infrastructure; low when it mentions only documentation, wording, translation or styling; medium otherwise. A `risk` field on the issue can raise it, never lower it | `issue-readiness.md` | no |
 | 3 | `prioritize` | Proposes an order with a decision for each issue (Start now, Next, Defer, Needs detail first), reasons and questions for the product owner | `triage-plan.md` | yes |
-| 4 | `scope` | Writes the approved scope: only issues that are still Ready and decided Start now, with their full detail for the Architect | `approved-scope.md` | no |
+| 4 | `scope` | Writes the approved scope: only issues that are still Ready and decided Start now, with their full detail for the Architect, and the **delivery risk** (the highest risk of those issues), which decides how many later steps need a person | `approved-scope.md` | no |
 
 ```bash
 python agents/triage/agent.py import issues.csv [--sre-review agents/sre/incidents/INC-.../briefs/incident-review.md]

@@ -15,6 +15,7 @@ def run(tmp_path, monkeypatch):
     monkeypatch.setenv("SDLC_RUNS_LOG", str(tmp_path / "runs.jsonl"))
     monkeypatch.setenv("SDLC_WORKSPACE", str(tmp_path))
     monkeypatch.delenv("SDLC_AUTO_APPROVE", raising=False)
+    monkeypatch.setenv("SDLC_RISK", "low")  # the policy as written; the risk tests below change it
     core.RUN.clear()
     core.RUN.update(id="r1", agent="coder", step="inspect", t0=time.time(), unmet=[])
     draft = tmp_path / "draft.md"
@@ -124,3 +125,62 @@ def test_the_policy_is_opt_in_per_project_and_reaches_the_run(tmp_path, monkeypa
         app.settings(project["id"], dict(approval_policy="yes"))
     assert app.settings(project["id"], dict(approval_policy=True))["approval_policy"] is True
     assert app.APPROVAL_POLICY.is_file()
+
+
+# ---- delivery risk (Work Intake) ---------------------------------------------------------------------------------------------------------------------------------
+
+def issue(**kw):
+    return dict(dict(id="I1", title="Change something", description="", scope="", acceptance=[], risk=""), **kw)
+
+
+def test_work_intake_risk_rules_and_a_stated_risk_can_only_raise_it():
+    from agents.triage import agent as T
+    assert T.risk(issue(title="Add payment retries to checkout"))[0] == "high"
+    assert T.risk(issue(title="Fix typos in the README"))[0] == "low"
+    assert T.risk(issue(title="Show the order count on the dashboard")) == ("medium", "no high- or low-risk words")
+    assert T.risk(issue(title="Update the README sign-in section"))[0] == "high"  # a high-risk word wins over a low-risk one
+    assert T.risk(issue(title="Fix typos in the README", risk="High")) == ("high", "stated as high")
+    assert T.risk(issue(title="Add payment retries", risk="low"))[0] == "high"  # a stated risk never lowers the tier
+    assert T.risk({k: v for k, v in issue(title="Fix typos").items() if k != "risk"})[0] == "low"  # issues imported before the field existed
+
+
+def test_high_risk_asks_a_person_for_every_step(run, tmp_path, monkeypatch):
+    policy(tmp_path, monkeypatch, {"coder:inspect": "auto"})
+    monkeypatch.setenv("SDLC_RISK", "high")
+    asked = []
+    assert sign("inspect", run, asked)[0] and asked == ["Tech lead"]
+
+
+def test_medium_risk_samples_auto_steps_and_is_the_default(run, tmp_path, monkeypatch):
+    policy(tmp_path, monkeypatch, {"coder:inspect": "auto"}, rate=1.0)
+    monkeypatch.delenv("SDLC_RISK")
+    asked = []
+    assert sign("inspect", run, asked)[0] and asked == ["Tech lead"]  # unset is medium: auto became sampled, and the sample drew a person
+    policy(tmp_path, monkeypatch, {"coder:inspect": "auto"}, rate=0.0)
+    monkeypatch.setenv("SDLC_RISK", "medium")
+    asked = []
+    ok, signed = sign("inspect", run, asked)
+    assert ok and asked == [] and signed == [("Tech lead", "auto:policy")]
+    rows = [json.loads(x) for x in (tmp_path / "runs.jsonl").read_text().splitlines()]
+    assert [r["tier"], r["risk"]] == ["sampled", "medium"] if (r := [x for x in rows if x["event"] == "approval_asked"][-1]) else False
+
+
+def test_an_unknown_risk_stops_the_run(run, tmp_path, monkeypatch):
+    policy(tmp_path, monkeypatch, {"coder:inspect": "auto"})
+    monkeypatch.setenv("SDLC_RISK", "tiny")
+    core.RUN["checked"] = {"inspect": True}
+    with pytest.raises(SystemExit, match="SDLC_RISK"):
+        core.policy_tier(["inspect"])
+
+
+def test_the_page_passes_the_approved_scope_risk_to_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "PROJECTS", pathlib.Path(tmp_path))
+    pid = app.create(dict(name="Risky project", description="A project whose approved scope records a delivery risk."))["id"]
+    briefs = app.pdir(pid) / "triage" / "briefs"
+    briefs.mkdir(parents=True)
+    (briefs / "approved-scope.json").write_text(json.dumps(dict(start_now=["I1"], risk="high")))
+    status = []
+    monkeypatch.setattr(app, "steps_status", lambda p, agent: status)
+    assert app.scope_risk(pid) == ""  # the scope is not approved yet
+    status.append(dict(name="scope", status="approved"))
+    assert app.scope_risk(pid) == "high"
