@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+APPROVAL_POLICY = ROOT / "docs" / "approval-policy.json"  # which steps need a person (sdlc/core.py: approval tiers)
 sys.path.insert(0, str(ROOT))
 from agents.architect import agent as architect_agent, baseline  # noqa: E402
 from agents.coder import agent as coder_agent, handoff  # noqa: E402
@@ -280,6 +281,10 @@ def apply_settings(pid, data, p):
         if not isinstance(data["auto_approve"], bool):
             raise ValueError("Local automatic approval must be true or false.")
         p["auto_approve"] = data["auto_approve"]
+    if "approval_policy" in data:
+        if not isinstance(data["approval_policy"], bool):
+            raise ValueError("The approval policy setting must be true or false.")
+        p["approval_policy"] = data["approval_policy"]
     if "repo" in data:
         repo = (data["repo"] or "").strip()
         if repo:
@@ -1217,6 +1222,8 @@ class Run:
         env = dict(os.environ, SDLC_WORKSPACE=str(pdir(pid)), PYTHONUNBUFFERED="1", SDLC_APPROVER_FILE=str(pdir(pid) / "approver.json"))
         if load(pid).get("auto_approve"):
             env["SDLC_AUTO_APPROVE"] = "local"
+        if load(pid).get("approval_policy"):
+            env["SDLC_APPROVAL_POLICY"] = str(APPROVAL_POLICY)
         self.proc = subprocess.Popen(build_cmd(agent, step, args), cwd=str(pdir(pid)), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, bufsize=0)
         threading.Thread(target=self._read, daemon=True).start()

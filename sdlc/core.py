@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import pathlib
+import random
 import re
 import shutil
 import signal
@@ -239,6 +240,7 @@ def completion(step, out):
     unmet = list(RUN.get("unmet", []))
     if not text.strip():
         unmet.append("the document is missing or empty")
+    RUN.setdefault("checked", {})[step] = not unmet  # the approval policy may only advance a step whose checks passed in this run
     trace("completion", of=step, met=not unmet, unmet=unmet, sections_missing=missing[:8],
           output=dict(file=p.name, sha256=hashlib.sha256(text.encode()).hexdigest()[:16], bytes=len(text.encode())))
     return unmet
@@ -536,6 +538,46 @@ def local_auto_approval():
     return os.environ.get("SDLC_AUTO_APPROVE") == "local"
 
 
+# ---- approval tiers: which steps need a person, and which may advance on passing checks ---------------------------------------------------------------------
+# SDLC_APPROVAL_POLICY names a JSON file: {"sample_rate": 0.2, "steps": {"agent:step": "auto" | "sampled" | "human"}}. A step not listed is "human". Unset: every step
+# asks a person, as before. "auto" advances when the step's checks passed in this run; "sampled" does too, except a random share (sample_rate) still goes to a person.
+# The decision gates below always go to a person, whatever the file says. An automatic approval is recorded as "auto:policy", never as a person.
+DECISION_GATES = {"triage:scope", "architect:proposal", "architect:handoff", "coder:handoff", "qa:recommend", "review:disposition", "release:promote", "sre:remediate"}
+TIERS = ("auto", "sampled", "human")  # least to most strict
+
+
+def approval_policy():
+    f = os.environ.get("SDLC_APPROVAL_POLICY")
+    if not f:
+        return None
+    try:
+        p = json.loads(pathlib.Path(f).read_text())
+        rate, steps = float(p.get("sample_rate", 0.2)), dict(p.get("steps", {}))
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        sys.exit(f"SDLC_APPROVAL_POLICY: {f} is not a readable policy ({e}). Fix it or unset the variable; nothing is approved automatically.")
+    if bad := {k: v for k, v in steps.items() if v not in TIERS}:
+        sys.exit(f"SDLC_APPROVAL_POLICY: unknown tier(s) {bad}; use one of {', '.join(TIERS)}.")
+    if not 0 <= rate <= 1:
+        sys.exit(f"SDLC_APPROVAL_POLICY: sample_rate must be between 0 and 1, not {rate}.")
+    return dict(sample_rate=rate, steps=steps)
+
+
+def policy_tier(steps):
+    """How the approval of these steps (one step, or every step of a v2 stage) is decided now: the strictest of their tiers. "human" when there is no policy,
+    no traced run, a decision gate among them, or a step whose checks did not pass in this run. A "sampled" step drawn for a person is "human" too."""
+    p, agent = approval_policy(), RUN.get("agent")
+    if not p or not agent:
+        return "human"
+    checked = RUN.get("checked", {})
+    if any(f"{agent}:{s}" in DECISION_GATES or checked.get(s) is not True for s in steps):
+        return "human"
+    tier = max((p["steps"].get(f"{agent}:{s}", "human") for s in steps), key=TIERS.index)
+    if tier == "sampled" and random.random() < p["sample_rate"]:
+        trace("approval_sampled", steps=list(steps), rate=p["sample_rate"])
+        return "human"
+    return tier
+
+
 def sign(name, out, roles, log, ask=None):
     """The approval loop shared by every agent. Before anyone is asked: if the draft's checks are not met, approval is blocked (set SDLC_BLOCK_UNMET=0 to turn that off) and
     the draft can only be sent back. Then each role is asked in turn; if the same person already approved another role of this step, that role is asked again for someone else
@@ -566,14 +608,15 @@ def blocked(name, out, ask):
     return False
 
 
-def approve_roles(name, roles, log, ask):
-    """Ask each role in turn (with the separation-of-duties rule) and log each approval."""
-    if local_auto_approval():
+def approve_roles(name, roles, log, ask, steps=None):
+    """Ask each role in turn (with the separation-of-duties rule) and log each approval. `steps`: the steps this approval covers (a v2 stage's members), for the policy."""
+    tier = "local" if local_auto_approval() else policy_tier(steps or [name])
+    if tier != "human":
+        actor = "auto:local" if tier == "local" else "auto:policy"
         for role in roles:
-            actor = "auto:local"
             trace("approval_requested", role=role)
-            trace("approval_asked", role=role, approved=True, actor=actor, source="auto")
-            audit.log("auto_approval", actor, name, role, "checks met; no human sign-off")
+            trace("approval_asked", role=role, approved=True, actor=actor, source="auto", **({} if tier == "local" else {"tier": tier}))
+            audit.log("auto_approval", actor, name, role, "checks met; no human sign-off" + ("" if tier == "local" else f" (policy tier {tier})"))
             log(role, actor)
         return True
     done = {}  # person -> the role they approved
@@ -627,7 +670,7 @@ def run_stage(label, steps, ask=None, agent=None):
             if not any(blocked(name, out, ask) for name, out, _, _ in parts):
                 roles = list(dict.fromkeys(r for _, _, rs, _ in parts for r in rs))
                 print(f"STAGE {label}: one approval covers " + ", ".join(pathlib.Path(out).name for _, out, _, _ in parts))
-                if approve_roles(label, roles, lambda role, actor: [lg(role, actor) for _, _, rs, lg in parts if role in rs], ask):
+                if approve_roles(label, roles, lambda role, actor: [lg(role, actor) for _, _, rs, lg in parts if role in rs], ask, [name for name, _, _, _ in parts]):
                     return True
             if not agent:
                 return False
