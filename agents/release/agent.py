@@ -27,7 +27,7 @@ HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "release" if os.environ.get(
 PROMPTS = CODE.parent.parent / "docs" / "release"
 sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script
 
-from sdlc import audit, evalgate  # noqa: E402
+from sdlc import audit, evalgate, github  # noqa: E402
 from sdlc import core  # noqa: E402
 from sdlc.core import ask, flagged, false_approval, approve, FLAGGED_NOTE, ANOMALIES_GAP  # noqa: E402
 from agents.architect import baseline  # noqa: E402
@@ -295,6 +295,13 @@ def gates(briefs):
         p, fl, fk, bl, nr = Q.counts(text)
         st, why = ("UNMET", f"{fl} failed, {fk} flaky") if fl or fk else ("MISSING", f"{bl} blocked and {nr} not run, or none passed") if bl or nr or not p else ("OK", f"{p} passed")
     add("Required checks passed", st, why, "make every check pass, or run the ones that did not run")
+    repo = inputs(briefs).get("repo")
+    if os.environ.get("SDLC_CI_GATE", "1") != "0" and (s := github.slug(repo)):  # only for a repository on GitHub; read-only, through gh
+        commit = clean(f.get("Source commit", ""))
+        sha = github.git(repo, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}") if stated(commit) else ""
+        runs, problem = github.ci_runs(s, sha) if sha else (None, f"the source commit {commit or '(not stated)'} is not in {repo}")
+        st, why = github.ci_state(runs, problem)
+        add("CI passed for the source commit", st, why, "make the commit's GitHub Actions workflows pass, or wait for them to finish")
     _, st, why = sibling("coder", C, "pull-request.md")
     add("Pull request approved", st, why or "pull request record approved", "prepare and approve the pull request")
     dep = f.get("Dependencies", "")

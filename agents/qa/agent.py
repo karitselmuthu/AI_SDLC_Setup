@@ -24,7 +24,7 @@ HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "qa" if os.environ.get("SDLC
 PROMPTS = CODE.parent.parent / "docs" / "qa"
 sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script
 
-from sdlc import core  # noqa: E402
+from sdlc import core, github  # noqa: E402
 from sdlc.core import approve, ask, flagged, false_approval, FLAGGED_NOTE, ANOMALIES_GAP  # noqa: E402
 from agents.architect import baseline  # noqa: E402
 from agents.coder import adapters, agent as C  # noqa: E402  (the Coder's helpers: tables, git, snapshot, checks)
@@ -436,7 +436,20 @@ def results_split(results):
     return [(state(r), r) for r in results]
 
 
-def execution_report(repo, commands, ran, results, plan):
+def ci_evidence(repo):
+    """'## CI results' for the commit under test, from its GitHub Actions runs (read-only); '' when the repository has no GitHub remote."""
+    s = github.slug(repo)
+    if not s:
+        return ""
+    sha = github.git(repo, "rev-parse", "HEAD")
+    runs, problem = github.ci_runs(s, sha) if sha else (None, "the repository has no commit")
+    state, why = github.ci_state(runs, problem)
+    dirty = " The working tree has uncommitted changes, which CI did not test." if github.git(repo, "status", "--porcelain") else ""
+    return (f"## CI results (GitHub Actions, read-only)\nCommit `{sha[:12]}` of {s}: **{state}**, {why}. Shown beside the local checks above, not counted in them.{dirty}"
+            + (f"\n\n{github.ci_table(runs)}" if runs else ""))
+
+
+def execution_report(repo, commands, ran, results, plan, ci=""):
     rows, fails, n = [], [], 0
     for state, r in results_split(results):
         tag = ""
@@ -458,7 +471,7 @@ def execution_report(repo, commands, ran, results, plan):
                         f"## Results\n{counts}\n\n{table}", *(["## Failure output\n" + "\n\n".join(fails)] if fails else []),
                         "## Not run\n" + ("\n".join([*(f"- `{c}`: not approved to run" for c in notrun), *(f"- {m}" for m in manual)]) or "None."),
                         "## Gaps routed for human or specialist review\n" + ("\n".join(routed) or "None found by the stack adapters."),
-                        f"## Environment\nRepository: {repo}"]) + "\n"
+                        *([ci] if ci else []), f"## Environment\nRepository: {repo}"]) + "\n"
 
 
 def adapters_not_run(plan):
@@ -481,7 +494,7 @@ def run_execute(repo, checks=None):
         ran = bool(approve(f"{QA.split(' (')[0]} approves running these checks"))
     results = run_recorded(repo, commands) if ran else []
     while True:
-        out.write_text(execution_report(repo, commands, ran, results, plan))
+        out.write_text(execution_report(repo, commands, ran, results, plan, ci_evidence(repo)))
         print(f"checks: {'not run' if not results else str(len([r for r in results if r['rc'] == 0])) + ' passed of ' + str(len(results))}")
         if C.signoff(briefs, name, out, reviewers):
             break

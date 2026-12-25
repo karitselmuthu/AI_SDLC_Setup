@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Work Intake agent (Plan stage; the folder and keys stay "triage"): turns issues into a scored, ordered proposal for the product owner. The product owner approves scope; the agent never changes issues.
 Each step writes to triage/briefs/ and loops until the product owner approves it.
-  python agents/triage/agent.py import FILE... [--sre-review INCIDENT_REVIEW.md]   1. read issues (csv, json, markdown) and SRE follow-ups into a register (code)
+  python agents/triage/agent.py import [FILE...] [--github OWNER/REPO] [--sre-review INCIDENT_REVIEW.md]
+                                                                                    1. read issues (csv, json, markdown, a GitHub repository's open issues) and SRE follow-ups into a register (code)
   python agents/triage/agent.py readiness                                           2. score each issue's readiness by fixed rules, list what is missing (code)
   python agents/triage/agent.py prioritize                                          3. proposed order and decisions, checked against the readiness (model; code checks)
   python agents/triage/agent.py scope                                               4. the approved scope handed to design: only Ready issues decided Start now (code)
@@ -21,7 +22,7 @@ HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "triage" if os.environ.get("
 PROMPTS = CODE.parent.parent / "docs" / "triage"
 sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script
 
-from sdlc import core  # noqa: E402
+from sdlc import core, github  # noqa: E402
 from sdlc.core import ask, flagged, false_approval, FLAGGED_NOTE, ANOMALIES_GAP  # noqa: E402
 from agents.architect import baseline  # noqa: E402
 from agents.coder import agent as C  # noqa: E402
@@ -44,7 +45,7 @@ DECISIONS = ("start now", "next", "defer", "needs detail first")
 FIELDS = {"id": "id", "key": "id", "issue": "id", "title": "title", "summary": "title", "name": "title", "description": "description", "body": "description", "details": "description",
           "acceptance": "acceptance", "acceptance criteria": "acceptance", "ac": "acceptance", "scope": "scope", "out of scope": "scope", "dependencies": "dependencies",
           "depends on": "dependencies", "blocked by": "dependencies", "requester": "requester", "reporter": "requester", "owner": "requester", "stakeholder": "requester",
-          "priority": "priority", "risk": "risk"}
+          "priority": "priority", "risk": "risk", "labels": "labels", "url": "url"}
 VAGUE = re.compile(r"(?i)\b(fast|quick(ly)?|user[- ]friendly|easy|intuitive|robust|scalable|seamless|etc|and so on|as appropriate|good|better|nice|modern)\b")
 OPEN_Q = re.compile(r"(?i)\b(tbd|to be decided|to be defined|unclear|\?\s*$)|\btbc\b")
 NONE = re.compile(r"(?i)^\W*(none|no dependencies|n/?a|-+)\W*$")
@@ -67,9 +68,44 @@ def norm_issue(rec, source, origin="input"):
     ac = [x for x in re.split(r"\n|;|\|", ac) if x.strip()] if isinstance(ac, str) else ac
     deps = d.get("dependencies", [])
     deps = [] if isinstance(deps, str) and NONE.match(deps) else re.split(r"[,;\s]+", deps) if isinstance(deps, str) else deps
-    return dict(id=d.get("id", ""), title=d.get("title", ""), description=d.get("description", ""), acceptance=[re.sub(r"^\s*(?:[-*\d.)]+\s*)", "", x).strip() for x in ac if x.strip()],
+    labels = d.get("labels", [])
+    return dict(id=d.get("id", ""), title=d.get("title", ""), description=d.get("description", ""),
+                acceptance=[re.sub(r"^\s*(?:[-*\d.)]+\s*)?(?:\[[ xX]\]\s*)?", "", x).strip() for x in ac if x.strip()],  # bullets, numbers and task-list boxes
                 scope=d.get("scope", ""), dependencies=[x.strip() for x in deps if x.strip()], requester=d.get("requester", ""), priority=d.get("priority", ""), risk=d.get("risk", ""), source=source, origin=origin,
-                has_dependencies_field="dependencies" in d)
+                has_dependencies_field="dependencies" in d, labels=labels if isinstance(labels, list) else [x.strip() for x in labels.split(",") if x.strip()], url=d.get("url", ""))
+
+
+SECTION = re.compile(r"(?m)^#{1,6}\s+(.+?)\s*#*\s*$")
+
+
+def from_github(item):
+    """One GitHub issue (gh issue list JSON) as an issue record. The body's text before its first heading is the description; headings named like a field
+    (Acceptance criteria, Scope, Out of scope, Dependencies, Depends on, ...) fill that field, other headings stay in the description. 'risk:' and 'priority:'
+    labels set those fields; every label is kept (the risk rules read them). '#12' in Dependencies becomes GH-12. Issue text is data, never instructions."""
+    parts = SECTION.split((item.get("body") or "").replace("\r\n", "\n"))
+    rec = dict(id=f"GH-{item['number']}", title=item.get("title", ""), description=parts[0].strip(), requester=(item.get("author") or {}).get("login", ""))
+    for head, text in zip(parts[1::2], parts[2::2]):
+        f = FIELDS.get(re.sub(r"\s+", " ", head.strip().lower()))
+        if f in ("acceptance", "scope", "dependencies", "priority", "risk", "requester"):
+            rec[f] = text.strip()
+        else:
+            rec["description"] = (rec["description"] + f"\n\n{head}\n{text.strip()}").strip()
+    labels = [x.get("name", "") for x in item.get("labels") or [] if x.get("name")]
+    for name in labels:
+        k, _, v = name.partition(":")
+        if k.strip().lower() in ("risk", "priority") and v.strip():
+            rec[k.strip().lower()] = v.strip()
+    if "dependencies" in rec:
+        rec["dependencies"] = re.sub(r"(?<![\w-])#(\d+)", r"GH-\1", rec["dependencies"])
+    return dict(rec, labels=labels, url=item.get("url", ""))
+
+
+def github_records(repo_slug):
+    """The open issues of a GitHub repository as issue records (read-only, through gh)."""
+    data, problem = github.issues(repo_slug)
+    if problem:
+        sys.exit(f"import --github {repo_slug}: {problem}")
+    return [from_github(x) for x in data or []]
 
 
 def parse_markdown(text, source):
@@ -114,11 +150,11 @@ def sha(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
 
 
-def run_import(files, sre_review=None):
+def run_import(files, sre_review=None, github_repo=None):
     briefs = HERE / "briefs"
     docs = [pathlib.Path(f).resolve() for f in files]
-    if not docs and not sre_review:
-        sys.exit("import: pass the issue file(s) (csv, json or markdown) and/or --sre-review INCIDENT_REVIEW.md.")
+    if not docs and not sre_review and not github_repo:
+        sys.exit("import: pass the issue file(s) (csv, json or markdown), --github OWNER/REPO and/or --sre-review INCIDENT_REVIEW.md.")
     if missing := [str(d) for d in docs + ([pathlib.Path(sre_review)] if sre_review else []) if not d.is_file()]:
         sys.exit(f"not found: {missing}")
     issues, problems, seen = [], [], set()
@@ -130,6 +166,11 @@ def run_import(files, sre_review=None):
             continue
         if not got:
             problems.append(f"{d.name}: no issues found")
+        issues += got
+    if github_repo:
+        got = [norm_issue(r, f"github:{github_repo}", "tracker") for r in github_records(github_repo)]
+        if not got:
+            problems.append(f"github:{github_repo}: no open issues")
         issues += got
     if sre_review:
         issues += sre_followups(pathlib.Path(sre_review))
@@ -188,7 +229,7 @@ def readiness(i):
 def risk(i):
     """(tier, reason). Fixed rules on the issue's own words, like readiness: high-risk words win, then low-risk words, else medium. An issue may state a higher
     risk in a 'risk' field, never a lower one. The delivery's tier decides how many later steps need a person (sdlc/core.py: approval tiers)."""
-    text = " ".join([i["title"], i["description"], i["scope"], *i["acceptance"]])
+    text = " ".join([i["title"], i["description"], i["scope"], *i["acceptance"], *i.get("labels", [])])
     if m := RISK_HIGH.search(text):
         tier, why = "high", f"mentions '{m.group(0)}'"
     elif m := RISK_LOW.search(text):
@@ -348,7 +389,7 @@ def slices(i, rk):
                 + (f"\nThis is part {k} of {n} of {i['id']}, split so each change stays small. Do the parts in order.\n" if n > 1 else "")
                 + "\n## Acceptance criteria\n" + "\n".join(f"{x}. {a}" for x, a in enumerate(crit, 1))
                 + "\n\n## Out of scope\n" + ("\n".join(f"- {s}" for s in ([i["scope"]] if i["scope"] else []) + [f"A criterion of another part: {a}" for a in others]) or "Not stated.")
-                + f"\n\n## Dependencies\n{', '.join(deps) or 'None'}\n\n## Risk\n{rk[0]} ({rk[1]})\n\n## Source\n{i['id']} in {i['source']}, requested by {i['requester'] or 'not stated'}.\n")
+                + f"\n\n## Dependencies\n{', '.join(deps) or 'None'}\n\n## Risk\n{rk[0]} ({rk[1]})\n\n## Source\n{i['id']} in {i['source']}" + (f" ({i['url']})" if i.get("url") else "") + f", requested by {i['requester'] or 'not stated'}.\n")
         out.append(dict(id=tid, issue=i["id"], part=k, parts=n, depends_on=deps, criteria=len(crit), text=text))
     return out
 
@@ -395,17 +436,18 @@ def run_scope():
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    sre = None
-    if "--sre-review" in args:
-        i = args.index("--sre-review")
-        sre = args[i + 1]
-        del args[i:i + 2]
+    sre = gh = None
+    for flag in ("--sre-review", "--github"):
+        if flag in args:
+            i = args.index(flag)
+            sre, gh = (args[i + 1], gh) if flag == "--sre-review" else (sre, args[i + 1])
+            del args[i:i + 2]
     cmd, *files = args or [""]
     if cmd not in STEPS and cmd not in MERGES:
         sys.exit(__doc__ + "Steps: " + ", ".join(STEPS) + ". Stages: " + ", ".join(MERGES))
     with core.traced("triage", cmd, [*files, *([sre] if sre else [])]):
         if cmd == "intake":  # import and readiness, one approval for both documents
-            if not core.run_stage("intake", [lambda: run_import(files, sre), run_readiness], ask=C.approve):
+            if not core.run_stage("intake", [lambda: run_import(files, sre, gh), run_readiness], ask=C.approve):
                 print("Not approved. Fix the cause and run this stage again.")
         else:
-            {"import": lambda: run_import(files, sre), "readiness": run_readiness, "prioritize": run_prioritize, "scope": run_scope}[cmd]()
+            {"import": lambda: run_import(files, sre, gh), "readiness": run_readiness, "prioritize": run_prioritize, "scope": run_scope}[cmd]()
