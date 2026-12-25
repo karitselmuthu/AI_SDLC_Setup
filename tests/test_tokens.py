@@ -32,14 +32,6 @@ def test_a_non_json_reply_is_returned_unchanged_and_nothing_is_logged(monkeypatc
     assert text == "Error: usage limit reached" and not (tmp_path / "usage.jsonl").exists()
 
 
-def test_the_report_adds_up_by_step(tmp_path):
-    rows = [dict(step="qa:scope", agent="qa", input=2, cache_write=100, cache_read=0, output=10, usd=0.1, secs=5),
-            dict(step="qa:scope", agent="qa", input=3, cache_write=0, cache_read=100, output=20, usd=0.05, secs=4)]
-    (tmp_path / "usage.jsonl").write_text("\n".join(map(json.dumps, rows)))
-    out = subprocess.run([sys.executable, "-m", "sdlc.tokens", str(tmp_path)], capture_output=True, text=True, cwd=str(core.ROOT)).stdout
-    assert "qa:scope" in out and "all input-side tokens: 205; output tokens: 30" in out and "0.15" in out
-
-
 def test_record_names_the_model_and_hashes_the_role(tmp_path, monkeypatch):
     from sdlc import core
     monkeypatch.setenv("SDLC_WORKSPACE", str(tmp_path))

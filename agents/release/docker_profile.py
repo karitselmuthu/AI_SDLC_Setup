@@ -8,6 +8,8 @@ previous image. Nothing here reads or stores credentials, mounts the host, or gi
 """
 import re
 
+from agents.release import aws
+
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
 IMAGE = re.compile(r"[a-z0-9][a-z0-9._/-]{0,100}(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?")  # a local name and tag; a digest is checked by provenance
 PATH = re.compile(r"/[A-Za-z0-9_./-]{0,100}")
@@ -59,10 +61,4 @@ def commands(p, version="", commit=""):
 
 
 def render(p, version="", commit=""):
-    """The three plan sections (markdown) that replace whatever the model wrote for them."""
-    c = commands(p, version, commit)
-    t = lambda rows: "\n".join(f"| {i} | `{cmd}` | {why} |" for i, (why, cmd) in enumerate(rows, 1))
-    return {"Promotion commands": "| Step | Command | Purpose |\n|---|---|---|\n" + t(c["promotion"]),
-            "Health checks": "| Check | Command | Pass condition | Pause after | Roll back after |\n|---|---|---|---|---|\n"
-                             + "\n".join(f"| {n} | `{cmd}` | {ok} | {ps} | {rb} |" for n, cmd, ok, ps, rb in c["health"]),
-            "Rollback": "| Step | Command | Purpose |\n|---|---|---|\n" + t(c["rollback"])}
+    return aws.plan_sections(commands(p, version, commit))

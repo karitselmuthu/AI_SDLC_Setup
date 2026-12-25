@@ -14,15 +14,14 @@ import re
 import sys
 from datetime import datetime, timezone
 
-from sdlc import audit
+from sdlc import audit, core
 
 REVIEWER = "Reviewer (a senior developer or designated reviewer, who makes the merge decision)"
 DECISIONS = {"approve": "approves merging", "changes": "requests changes", "reject": "rejects the change", "later": "has not decided"}
 
 
 def section(text, title):
-    m = re.search(rf"(?ms)^## {re.escape(title)}[^\n]*\n(.*?)(?=^## |\Z)", text)
-    return m.group(1).strip() if m else ""
+    return core.section(text, title).strip()
 
 
 def sub(text, title):

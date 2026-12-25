@@ -20,7 +20,6 @@ import pathlib
 import difflib
 import fnmatch
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -34,7 +33,7 @@ sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdl
 
 from sdlc import audit  # noqa: E402
 from sdlc import core  # noqa: E402
-from sdlc.core import approve, ask, flagged, false_approval  # noqa: E402
+from sdlc.core import approve, ask, flagged, false_approval, section  # noqa: E402
 from agents.architect import baseline  # noqa: E402
 from agents.coder import adapters, diffscan, handoff, stack  # noqa: E402  (the generic approval ledger: log_approval and problems)
 
@@ -91,11 +90,6 @@ def need_document(name, reply, *headings):
         sys.exit(f"{name}: the model returned no usable document (an error, a usage limit or an empty reply), so nothing was written. "
                  f"Start of the reply: {(reply or '').strip()[:200]!r}")
     return reply
-
-
-def section(text, title):
-    m = re.search(rf"(?ms)^## {re.escape(title)}[^\n]*\n(.*?)(?=^## |\Z)", text)
-    return m.group(1) if m else ""
 
 
 def _ids(prefix, text):
@@ -556,9 +550,7 @@ def work_context(name, repo):
     if not repo:
         sys.exit(f"{name}: pass --repo PATH, the repository whose change is being handed off.")
     briefs = HERE / "briefs"
-    bad = baseline.problems(briefs, {s: v for s, v in STEPS.items() if v[1] in prior})
-    if bad:
-        sys.exit(f"Cannot {name} yet. Fix these first:\n  " + "\n  ".join(bad))
+    baseline.require(name, briefs, STEPS)
     repo = pathlib.Path(repo).resolve()
     if not repo.is_dir() or git(repo, "rev-parse", "--is-inside-work-tree")[1] != "true":
         sys.exit(f"{name}: {repo} is not a git repository.")
@@ -681,10 +673,7 @@ def run_step(name, files, repo=None):
     if name in NEEDS_REPO and not repo:
         sys.exit(f"{name}: pass --repo PATH, the repository to inspect.")
     briefs = HERE / "briefs"
-    if prior:  # a step builds only on earlier output that is approved, unedited and not stale
-        bad = baseline.problems(briefs, {s: v for s, v in STEPS.items() if v[1] in prior})
-        if bad:
-            sys.exit(f"Cannot {name} yet. Fix these first:\n  " + "\n  ".join(bad))
+    baseline.require(name, briefs, STEPS)  # a step builds only on earlier output that is approved, unedited and not stale
     for earlier in ("implementation-plan.md",):
         if earlier in prior and (briefs / earlier).exists() and readiness((briefs / earlier).read_text()) == "blocked":
             sys.exit(f"Cannot {name}: {earlier} says Readiness: Blocked. Answer its open questions or record the assumptions, then re-run understand.")
@@ -697,17 +686,14 @@ def run_step(name, files, repo=None):
         sys.exit(f"repository not found: {repo}")
     briefs.mkdir(parents=True, exist_ok=True)
     out = briefs / out_name
-    if out.exists():  # a re-run never destroys the old version
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+    core.archive(out)
     core.EXTRA_DIRS.extend({str(d.parent) for d in docs} | ({str(repo)} if repo else set()))
     rules = (PROMPTS / "_rules.md").read_text()  # fails loudly: the guardrails are never silently skipped
     # scan what a person could plant text in: the supplied files and the repository's top-level guidance files
     guidance = [p for pat in ("README*", "CLAUDE.md", "CONTRIBUTING*") for p in repo.glob(pat)] if repo else []
     flags = flagged([*files, *guidance])
     src = [d for d in docs if d.parent != briefs]
-    extra = ("\n\nApproved earlier output (read first): " + ", ".join(str(briefs / p) for p in prior)) if prior else ""
+    extra = core.prior_note(briefs, prior)
     if name in NEEDS_TICKET:
         extra += f"\n\nTicket (read first): {docs[0]}\nOther documents: {', '.join(map(str, docs[1:])) or 'none'}"
     elif src:
@@ -752,9 +738,7 @@ def run_implement(repo):
     if not repo:
         sys.exit(f"{name}: pass --repo PATH, the repository to change.")
     briefs = HERE / "briefs"
-    bad = baseline.problems(briefs, {s: v for s, v in STEPS.items() if v[1] in prior})
-    if bad:
-        sys.exit(f"Cannot {name} yet. Fix these first:\n  " + "\n  ".join(bad))
+    baseline.require(name, briefs, STEPS)
     repo = pathlib.Path(repo).resolve()
     if not repo.is_dir():
         sys.exit(f"repository not found: {repo}")
@@ -770,10 +754,7 @@ def run_implement(repo):
     if not changes:
         sys.exit(f"{name}: the approved change plan has no Change set rows C1, C2...")
     out = briefs / out_name
-    if out.exists():
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+    core.archive(out)
     original = git(repo, "rev-parse", "--abbrev-ref", "HEAD")[1]
     branch = f"coder/{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
     rc, msg = git(repo, "checkout", "-b", branch)
@@ -830,9 +811,7 @@ def run_tests(repo, checks=None):
     if not repo:
         sys.exit(f"{name}: pass --repo PATH, the repository whose change is being tested.")
     briefs = HERE / "briefs"
-    bad = baseline.problems(briefs, {s: v for s, v in STEPS.items() if v[1] in prior})
-    if bad:
-        sys.exit(f"Cannot {name} yet. Fix these first:\n  " + "\n  ".join(bad))
+    baseline.require(name, briefs, STEPS)
     repo = pathlib.Path(repo).resolve()
     if not repo.is_dir() or git(repo, "rev-parse", "--is-inside-work-tree")[1] != "true":
         sys.exit(f"{name}: {repo} is not a git repository.")
@@ -848,10 +827,7 @@ def run_tests(repo, checks=None):
     stack_plan = adapters.plan(repo)
     commands = list(checks) if checks else list(dict.fromkeys(adapters.runnable(stack_plan) + check_commands(briefs)))
     out = briefs / out_name
-    if out.exists():
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+    core.archive(out)
     core.EXTRA_DIRS.extend([str(repo), str(briefs)])
     ran = False
     if commands:
@@ -956,10 +932,7 @@ def run_review(repo):
     for i, f in enumerate(found, 1):
         f["id"] = f"D{i}"
     out = briefs / out_name
-    if out.exists():
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+    core.archive(out)
     core.EXTRA_DIRS.extend([str(repo), str(briefs)])
     head = (PROMPTS / "_rules.md").read_text() + "\n\n" + (PROMPTS / template).read_text()
     plan_text = (briefs / "implementation-plan.md").read_text()
@@ -1046,9 +1019,7 @@ def run_handoff(repo, decide=True):
                                    files=changed_table(repo, diff, tracked | new), diff_sha=handoff.sha(diff), docs=docs))
     out = briefs / out_name
     if out.exists() and out.read_text() != text:  # a re-run never destroys the old package
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+        core.archive(out)
     out.write_text(text)
     print("wrote:", out)
     print(handoff.counts_line(iss))
@@ -1072,10 +1043,7 @@ def run_pr(repo):
     ticket = re.search(r"\b[A-Z][A-Z0-9]+-\d+\b", section(plan_text, "Ticket summary") or plan_text)
     url = re.search(r"https?://[^\s)>\]]+", plan_text)
     out = briefs / out_name
-    if out.exists():
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+    core.archive(out)
     core.EXTRA_DIRS.extend([str(repo), str(briefs)])
     head = (PROMPTS / "_rules.md").read_text() + "\n\n" + (PROMPTS / template).read_text()
     tracked0, new0, _ = work_files(repo, [impl_report, tests])
