@@ -260,6 +260,17 @@ CHECKS = {"understand": lambda briefs, text, repo: "\n".join(filter(None, [uncov
                                                                        nonexistent(text, repo)]))}
 
 
+def finish(name, briefs, body, steps):
+    """Write a code-computed document (no model call), keeping the previous version, and ask its reviewers to approve it."""
+    briefs.mkdir(parents=True, exist_ok=True)
+    out = briefs / steps[name][1]
+    core.archive(out)
+    out.write_text(body)
+    if not signoff(briefs, name, out, steps[name][2]):
+        print("Not approved. Fix the cause and run this step again.")
+    print("wrote:", out)
+
+
 def signoff(briefs, name, out, reviewers):
     """Every named reviewer approves this exact draft, one by one, and each approval is logged. One 'n' sends it back."""
     return core.sign(name, out, reviewers, lambda role, actor: baseline.log_approval(briefs, name, out, role, actor), approve)
@@ -1126,7 +1137,6 @@ def implement(files, repo): run_implement(repo)                       # 5. edit 
 def tests(files, repo, checks=None): run_tests(repo, checks)          # 6. developer tests, then run the local checks
 def review(files, repo): run_review(repo)                             # 7. review the whole diff before handoff
 def pr(files, repo): run_pr(repo)                                     # 8. prepare the pull request description
-def handoff_step(files, repo, decide=True): run_handoff(repo, decide) # 9. human handoff package; the reviewer decides
 
 
 if __name__ == "__main__":
