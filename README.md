@@ -101,6 +101,28 @@ The coverage checks are plain code, not prompts. For example, the design must tr
 ![Where code is scanned: the injection pre-scan of inputs, the Coder's diff scanner, Review security, Release provenance and configuration checks and the SRE evidence scan; checks under every agent; and the scanners that are not built (dependency vulnerabilities, static analysis, container images, infrastructure-as-code policy, dynamic testing, SBOM and licence).](docs/images/scans-and-vulnerabilities.svg)
 *Scans and checks in run order, and the standard scanners this setup does not have. The built ones are plain code except Review security (a model, read-only).*
 
+#### DevSecOps coverage matrix
+
+What is built into the agents, what has only been run by hand, and what is not covered. "Built" means the agents run it on every project; "by hand" means a person ran an outside tool once and it is not part of any step.
+
+| Control | Built into the agents | Run by hand on this repo (2026-12-14) | Not covered |
+|---|---|---|---|
+| Prompt injection in inputs | **Built.** Pre-scan of supplied text for instruction-like lines; the output must list them under `## Source-document anomalies` | | |
+| Secrets in code | **Built.** Coder `diffscan.py` on the added lines (key formats, credential-looking assignments, `.env` and `*.pem` files), always masked; Release masks secrets in commands, logs and reports | gitleaks: 31 hits, all fake test keys or compiled `.pyc` copies, none real | |
+| Secrets access | **Built.** Deny list for every agent (secrets and CI config); Release checks that configuration is present, never reads values | | |
+| Static analysis (SAST) | Review `security` step (a model, read-only, advisory); Coder adapters run the project's own lint (`ruff`, `eslint` and so on) when configured | semgrep `p/default`: 8 results, none confirmed high. The main surface is four `shell=True` calls (`sdlc/core.py`, `agents/coder/agent.py`, `agents/coder/adapters.py`, `agents/release/agent.py`) | A scanner run by the agents |
+| Dependency vulnerabilities (SCA) | | trivy: 0 results | **Not built.** No agent runs it |
+| Infrastructure as code | Coder runs `tflint` and `checkov` for Terraform projects when the project configures them; Review reads Terraform, Dockerfile, Helm and CI files | trivy config: one Dockerfile runs as root (in a generated project folder, not tracked by git) | Policy checks for other IaC types |
+| Container images | | | **Not built.** |
+| Dynamic testing (DAST) | | | **Not built.** QA lists performance, accessibility and security tools as gaps for a person, never as passed |
+| SBOM and licence | | | **Not built.** |
+| CI supply chain | | Two GitHub Actions pinned to a tag, not a commit (`.github/workflows/ci.yml`) | Pinning to commit SHAs |
+| Approvals and audit | **Built.** One approval per role, one person cannot approve two roles (unless `SDLC_SEPARATION=0`), hash-chained audit log, spend cap per call | | |
+| Release provenance and configuration | **Built.** Provenance and configuration checks before release | | Signing of artifacts |
+| Runtime (CSPM, CWPP, CIEM) | SRE evidence scan reads supplied evidence only | | **Out of scope.** These run in the cloud account, not here |
+
+Run the manual scan with the `devsecops-scan` skill, or `bash ~/.claude/skills/devsecops-scan/scripts/run_scans.sh .` (needs gitleaks, semgrep and trivy; reports go to `.security-reports/`, which is not git-ignored). A clean scan is not proof of security: it covers only the categories that it ran.
+
 - **Read-only architect.** The architect agent can read, search and open PDFs and images. It cannot edit files or run commands.
 - **Never invent.** Every template tells the agent to write "Not stated" instead of guessing. Values it proposes itself are marked "Proposed".
 - **Evidence or confirm.** Claims about the bidder are cited to a document or marked `[CONFIRM: ...]`. Expired or indicative quotes are never treated as confirmed.
@@ -277,7 +299,32 @@ by a person), a stronger model such as Sonnet for the Coder's editing, and the s
 SDLC_MODEL_QA=haiku SDLC_MODEL_REVIEW=haiku SDLC_MODEL_CODER=sonnet python3 web/app.py`. This has not been compared on quality: the tests use a fake model, so a cheaper
 model's output is judged only by the code checks and the person approving. Try one agent at a time and read the result. Other providers: every call goes through
 `core.ask`, which runs the `claude` CLI, so only models the CLI can reach (including through an Anthropic-compatible gateway) work today; the agents that read or edit files
-depend on the CLI's tools, so replacing the CLI with a plain text API would also mean replacing those. That has not been tried.
+depend on the CLI's tools, so replacing the CLI with a plain text API would also mean replacing those.
+
+#### Local Ollama through the Claude CLI
+
+The default `SDLC_MODEL_PROVIDER=claude` keeps the existing Claude CLI behavior. `SDLC_MODEL_PROVIDER=ollama` uses the same CLI, tools, agent flow, checks, and human approvals, but routes each model call to the local Ollama Anthropic-compatible endpoint. The adapter sets `ANTHROPIC_BASE_URL` and a local placeholder API key for the subprocess only. Set an installed model explicitly; a model name alone does not select Ollama.
+
+```sh
+ollama list
+SDLC_MODEL_PROVIDER=ollama SDLC_MODEL=llama3.2:3b python3 evals/run.py run --case triage-prioritize-clear
+SDLC_MODEL_PROVIDER=ollama SDLC_MODEL=llama3.2:3b python3 evals/run.py gate --model llama3.2:3b --baseline-file evals/baseline-default.json
+SDLC_MODEL_PROVIDER=ollama SDLC_MODEL=llama3.2:3b python3 -m sdlc.evalgate status
+```
+
+Set `SDLC_OLLAMA_URL` if the server is not at `http://127.0.0.1:11434`. Set `SDLC_MODEL_SUBAGENT` to an installed local model if subagents should use a different model. The usage log records `provider=ollama` and zero USD for local calls, since the Claude CLI's price estimate does not represent an Ollama charge. Token counts remain those reported by the CLI. Gate baselines and status record the provider; a Claude baseline does not validate an Ollama run. Small models may fail document checks or exhaust their context, so inspect the evaluation report before promoting a run.
+
+For an isolated 8K-context experiment with the installed 3B model, create `llama3.2-sdlc:8k` from [evals/llama3.2-sdlc-8k.Modelfile](evals/llama3.2-sdlc-8k.Modelfile). This reuses the local base model and leaves Ollama's global context setting alone:
+
+```sh
+ollama create llama3.2-sdlc:8k -f evals/llama3.2-sdlc-8k.Modelfile
+SDLC_MODEL_PROVIDER=ollama SDLC_MODEL=llama3.2-sdlc:8k python3 evals/run.py run --case triage-prioritize-clear --model llama3.2-sdlc:8k --variant context-8k
+ollama stop llama3.2-sdlc:8k
+```
+
+On an 8 GB Mac, this one-case run used 3.0 GB of GPU memory and completed in 66 seconds. It still failed the Triage checks (`final_met=false`), matching the original 4K run's 66 seconds and failed result. The full 3B evaluation remains a regression; increasing context alone did not justify running the full gate again.
+
+The focused prompt, response and check comparison is in [evals/diagnostics/triage-prioritize-clear](evals/diagnostics/triage-prioritize-clear/README.md). It documents the isolated 4K and 8K retests after removing repository auto-memory from the evaluation harness and supplying compact issue facts to the local model. Both retests still failed the Triage checks.
 
 ### Approval gates and what an approval covers
 

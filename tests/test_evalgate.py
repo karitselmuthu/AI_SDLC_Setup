@@ -166,7 +166,7 @@ def test_ci_runs_the_staleness_check_and_the_unversioned_allowance_never_hides_a
 def test_a_run_without_a_model_call_stops_the_gate_unscored_and_a_batch_can_be_resumed(tmp_path, monkeypatch):
     res = tmp_path / "r.jsonl"
     cases = [dict(id="a", agent="qa"), dict(id="b", agent="coder")]
-    down = lambda c, *a, **k: dict(row(c["agent"]), calls=1, usd=0.0, final_met=False, outcome="stopped: the model returned no usable document")
+    down = lambda c, *a, **k: dict(row(c["agent"]), calls=0, usd=0.0, final_met=False, outcome="stopped: the model returned no usable document")
     monkeypatch.setattr(E, "run_case", down)
     monkeypatch.setattr(E.evalgate, "write_status", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no status for an unscored run")))
     out = []
@@ -263,3 +263,34 @@ def test_one_trajectory_violation_fails_the_gate_and_a_fall_in_chain_or_fields_o
     new = E.summarize([dict(row("qa"), fields_ok=1, fields_total=2, upstream_ok=False)] * 4)
     fails, warns, _ = E.judge(new, base)
     assert not fails and any("exact-match fields" in w for w in warns) and any("whole chain" in w for w in warns)
+
+
+def test_a_mixed_model_setup_gets_its_own_key_and_the_release_gate_names_the_agent_that_is_not_evaluated(tmp_path, monkeypatch):
+    for k in list(__import__("os").environ):
+        if k.startswith("SDLC_MODEL"):
+            monkeypatch.delenv(k)
+    assert evalgate.model_key(evalgate.effective_models()) == "default"
+    monkeypatch.setenv("SDLC_MODEL", "haiku")
+    assert evalgate.model_key(evalgate.effective_models()) == "haiku"
+    monkeypatch.setenv("SDLC_MODEL_CODER", "sonnet")
+    mixed = evalgate.model_key(evalgate.effective_models())
+    assert mixed.startswith("mix-") and mixed == evalgate.model_key(evalgate.effective_models())  # stable
+    monkeypatch.setenv("SDLC_MODEL_CODER", "opus")
+    assert evalgate.model_key(evalgate.effective_models()) != mixed
+    # a baseline made when every agent ran on "default" must not cover a Haiku-for-QA setup
+    monkeypatch.delenv("SDLC_MODEL", raising=False)
+    monkeypatch.delenv("SDLC_MODEL_CODER", raising=False)
+    b, s = files(tmp_path, dict(current(), agent_models=evalgate.effective_models()))
+    assert evalgate.release_gate(None, b, s)[0] == "OK"
+    monkeypatch.setenv("SDLC_MODEL_QA", "haiku")
+    state, why, _ = evalgate.release_gate(None, b, s)
+    assert state == "UNMET" and "qa runs on haiku but was evaluated on default" in why
+
+
+def test_the_gate_writes_the_per_agent_models_into_the_manifest(tmp_path, monkeypatch):
+    monkeypatch.setenv("SDLC_MODEL_REVIEW", "haiku")
+    monkeypatch.setattr(E, "run_case", lambda c, *a, **k: dict(row(c["agent"], violations=0), case=c["id"]))
+    seen = {}
+    monkeypatch.setattr(E.evalgate, "write_status", lambda verdict, man, extra=None: seen.update(man=man))
+    E.gate([dict(id="a", agent="qa")], repeat=1, baseline=tmp_path / "n.json", results=tmp_path / "r.jsonl", out=lambda x: None, full=True, reports=tmp_path / "rep")
+    assert seen["man"]["agent_models"]["review"] == "haiku" and seen["man"]["agent_models"]["qa"] == "default"

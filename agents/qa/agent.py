@@ -44,6 +44,7 @@ QA = "QA lead (the test work matches the acceptance criteria and the risk)"
 DEV = "Developer (the findings are accurate and the severity is fair; QA cannot approve its own findings)"
 OWNER = "Release owner (has read the QA recommendation; the release decision itself is made by a person, not by QA)"
 # step -> (prompt, output file, reviewers (each approves separately), earlier outputs it builds on)
+MERGES = {"riskplan": ("scope", "risk"), "testplan": ("coverage", "design")}  # v2 workflow: these steps run as one stage (sdlc/workflow.py)
 STEPS = {
     "usecases": ("usecases.md", "use-case-audit.md", [QA, DEV], []),  # optional: run on request, never counted or started by Run all / Run everything
     "scope": ("scope.md", "test-scope.md", [QA, DEV], []),
@@ -354,7 +355,7 @@ def run_step(name, files, repo=None):
     if name == "explore" and repo:
         extra += "\n\nFiles changed on this branch (from git, ground truth): " + (C.git(repo, "diff", "--name-only", "HEAD")[1] or "none uncommitted; see git log")
     head = (PROMPTS / "_rules.md").read_text() + "\n\n" + (PROMPTS / template).read_text() + extra
-    note, previous = "", ""
+    note, previous = core.STAGE["notes"].get(name, ("", ""))  # set when a stage is redrafted after feedback
     while True:
         text = C.need_document(name, core.draft(ask, "qa", name, head, note, previous))
         gaps = [CHECKS[name](briefs, text, repo, ticket) if name in NEEDS_TICKET else CHECKS[name](briefs, text, repo),
@@ -571,10 +572,13 @@ if __name__ == "__main__":
     if "--repo" in args:
         args.remove("--repo")
     cmd, *files = args or [""]
-    if cmd not in STEPS:
-        sys.exit(__doc__ + "Steps: " + ", ".join(STEPS))
+    if cmd not in STEPS and cmd not in MERGES:
+        sys.exit(__doc__ + "Steps: " + ", ".join(STEPS) + ". Stages: " + ", ".join(MERGES))
     with core.traced("qa", cmd, files):
-        if cmd == "automate":
+        if cmd in MERGES:  # v2 workflow: these steps run as one stage with one approval
+            if not core.run_stage(cmd, [lambda s=s: run_step(s, files, repo) for s in MERGES[cmd]], ask=C.approve, agent="qa"):
+                print("Not approved.")
+        elif cmd == "automate":
             run_automate(repo or sys.exit("automate: pass --repo PATH"))
         elif cmd == "execute":
             run_execute(repo or sys.exit("execute: pass --repo PATH"), checks)

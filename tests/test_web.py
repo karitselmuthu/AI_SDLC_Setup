@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -994,3 +995,109 @@ def test_the_audit_log_records_runs_and_answers_with_who_and_stays_verifiable(we
     assert [(r["kind"], r["actor"]) for r in rows if r["kind"] in ("run", "answer")] == [("run", "page"), ("answer", "operator")]
     assert any(r["kind"] == "approval" for r in rows)  # the ledger write made by the agent process lands in the same file
     assert audit.verify(f) == (True, len(rows))
+
+
+def test_the_scope_approval_note_is_written_even_when_the_architect_folder_does_not_exist_yet(web, tmp_path):
+    from agents.triage import agent as T
+    pid = new(web)
+    shutil.rmtree(tmp_path / "projects" / pid / "architect", ignore_errors=True)  # a project set up by hand, or approved before any Architect step ran
+    tb = tmp_path / "projects" / pid / "triage" / "briefs"
+    tb.mkdir(parents=True, exist_ok=True)
+    scope = tb / "approved-scope.md"
+    scope.write_text("## In scope: start now\n- README-1: Benchmark\n")
+    baseline.log_approval(tb, "scope", scope, T.PRODUCT)
+    assert app.approved_scope(pid)[1].endswith("scope-approval.md") and (tmp_path / "projects" / pid / "architect" / "scope-approval.md").exists()
+
+
+def test_timing_adds_reruns_counts_send_backs_leaves_out_interrupted_elapsed_and_does_not_double_count_parallel_steps(web, tmp_path):
+    pid = new(web)
+    ev = lambda run, agent, step, t, event, **kw: json.dumps(dict(t=t, run=run, agent=agent, step=step, event=event, **kw))
+    lines = [
+        ev("a", "architect", "design", "2026-12-11T10:00:00", "start"), ev("a", "architect", "design", "2026-12-11T10:05:00", "model_call", secs=100),
+        ev("a", "architect", "design", "2026-12-11T10:10:00", "approval_asked", approved=False), ev("a", "architect", "design", "2026-12-11T10:20:00", "end", secs=1200),
+        ev("b", "architect", "design", "2026-12-11T11:00:00", "start"), ev("b", "architect", "design", "2026-12-11T11:02:00", "model_call", secs=50),
+        ev("b", "architect", "design", "2026-12-11T11:05:00", "end", secs=300),
+        ev("c", "architect", "fit", "2026-12-11T12:00:00", "start"), ev("c", "architect", "fit", "2026-12-11T12:01:00", "model_call", secs=30),  # never ended: interrupted
+        ev("d", "review", "security", "2026-12-11T13:00:00", "start"), ev("d", "review", "security", "2026-12-11T13:10:00", "end", secs=600),
+        ev("e", "review", "cost", "2026-12-11T13:00:00", "start"), ev("e", "review", "cost", "2026-12-11T13:05:00", "end", secs=300),
+    ]
+    (tmp_path / "projects" / pid / "runs.jsonl").write_text("\n".join(lines) + "\n")
+    t = app.timing(pid)
+    d, f = t["architect"]["steps"]["design"], t["architect"]["steps"]["fit"]
+    assert (d["work"], d["elapsed"], d["runs"], d["back"], d["interrupted"]) == (150, 1500, 2, 1, 0)  # a rerun adds up; one send-back inside a run is counted
+    assert (f["work"], f["elapsed"], f["runs"], f["interrupted"]) == (30, 0, 1, 1)  # an interrupted run keeps its work and has no elapsed time
+    assert (t["architect"]["work"], t["architect"]["elapsed"], t["architect"]["interrupted"]) == (180, 1500, 1)
+    assert t["review"]["steps"]["security"]["elapsed"] == 600 and t["review"]["steps"]["cost"]["elapsed"] == 300
+    assert t["review"]["elapsed"] == 600  # side by side, so the agent's elapsed time is the span, not 900
+    assert app.project_view(pid)["timing"]["architect"]["steps"]["design"]["runs"] == 2
+    assert app.timing(new(web)) == {}  # a project that has not run anything
+
+
+def test_a_v2_project_shows_grouped_stages_and_a_v1_project_still_shows_every_step(web):
+    old = new(web)
+    st, p = web("POST", "/api/projects", dict(name="Grouped project", description="Shows the grouped workflow stages.", workflow="v2"))
+    assert st == 200 and p["workflow"] == "v2"
+    names = lambda pid: [s["name"] for s in app.steps_status(pid, "triage")]
+    assert names(old) == ["import", "readiness", "prioritize", "scope"] and app.load(old)["workflow"] == "v1"
+    assert names(p["id"]) == ["intake", "prioritize", "scope"]
+    t = view(web, p["id"])["tracks"]["triage"]
+    assert t["total"] == 3 and t["steps"][0]["label"] == "Import issues and score readiness" and t["next"] == "intake"
+    assert view(web, old)["tracks"]["triage"]["total"] == 4
+    with pytest.raises(ValueError, match="Unknown step"):
+        app.MANAGER.start(old, "triage", "intake")  # the grouped stage does not exist in a v1 project
+    st, err = web("POST", "/api/projects", dict(name="Bad flow", description="Asks for a workflow that does not exist.", workflow="v3"))
+    assert st == 400 and "v1" in err["error"]
+
+
+def test_a_stage_takes_the_arguments_of_its_first_step_and_v2_shows_fewer_coder_and_qa_steps(web):
+    st, p = web("POST", "/api/projects", dict(name="Grouped project two", description="Shows the grouped Coder and QA stages.", workflow="v2"))
+    pid = p["id"]
+    assert [s["name"] for s in app.steps_status(pid, "coder")][:3] == ["understand", "survey", "plan"] and len(app.steps_status(pid, "qa")) == 9
+    proj = app.load(pid)
+    for stage, first in (("riskplan", "scope"),):
+        with pytest.raises(ValueError) as a:
+            app.step_args(proj, "qa", stage)
+        with pytest.raises(ValueError) as b:
+            app.step_args(proj, "qa", first)
+        assert str(a.value) == str(b.value)
+    assert len(app.steps_status(new(web), "coder")) == 9 and len(app.steps_status(app.load(pid)["id"], "review")) == 10
+
+
+def test_the_baseline_approval_note_comes_from_the_ledger_and_neither_approval_note_looks_like_an_instruction(web, tmp_path, monkeypatch):
+    from sdlc import core
+    from agents.triage import agent as T
+    pid = new(web)
+    briefs = tmp_path / "projects" / pid / "architect" / "briefs"
+    briefs.mkdir(parents=True, exist_ok=True)
+    base = briefs / "solution-baseline.md"
+    base.write_text("# Baseline\n\n## Status\nDraft, pending approval by the account, delivery and architecture reviewers.\n")
+    monkeypatch.setattr(app, "steps_status", lambda p, a: [dict(name="handoff", status="todo")])
+    assert app.baseline_approval(pid) == []  # nothing is claimed before the handoff is approved
+    for role, who in (("Account lead (x)", "alice"), ("Lead solution architect (y)", "bob")):
+        baseline.log_approval(briefs, "handoff", base, role, who)
+    assert app.baseline_approval(pid) == []  # a todo handoff, even with records, is still not approved
+    monkeypatch.setattr(app, "steps_status", lambda p, a: [dict(name="handoff", status="approved")])
+    got = app.baseline_approval(pid)
+    note = pathlib.Path(got[0])
+    text = note.read_text()
+    assert note.name == "baseline-approval.md" and baseline.sha256(base) in text and "- Account lead, answered by alice" in text and "- Lead solution architect, answered by bob" in text
+    assert "Draft, pending approval" in text  # it says why the file still reads Draft
+    base.write_text(base.read_text() + "edited after approval\n")
+    assert app.baseline_approval(pid) == []  # an edited baseline is not the one that was approved
+    tb = tmp_path / "projects" / pid / "triage" / "briefs"
+    tb.mkdir(parents=True)
+    scope = tb / "approved-scope.md"
+    scope.write_text("## In scope: start now\n- README-1: Benchmark\n")
+    baseline.log_approval(tb, "scope", scope, T.PRODUCT)
+    monkeypatch.setattr(app, "steps_status", lambda p, a: [dict(name="scope", status="approved"), dict(name="handoff", status="approved")])
+    notes = [pathlib.Path(x) for x in app.approved_scope(pid)[1:]]
+    base.write_text("# Baseline\n\n## Status\nDraft, pending approval by the account, delivery and architecture reviewers.\n")  # restore the approved content
+    notes += [pathlib.Path(x) for x in app.baseline_approval(pid)]
+    assert [n.name for n in notes] == ["scope-approval.md", "baseline-approval.md"]
+    assert core.flagged(notes) == []  # our own notes must not be read by the injection pre-scan as instructions (that made the Architect list them as anomalies)
+
+
+def test_the_new_project_form_offers_v1_and_v2_and_sends_the_choice():
+    html = (pathlib.Path(app.__file__).parent / "index.html").read_text()
+    assert '<select id="nFlow"><option value="v1">' in html and '<option value="v2">' in html  # v1 is listed first, so it is the default
+    assert 'workflow:$("nFlow").value' in html

@@ -141,6 +141,8 @@ def test_the_plan_must_cover_every_issue_once_in_rank_order(tr):
     assert "Issues missing from the order: SHOP-4" in T.check_plan(b, plan([r for r in [x.split(" | ") for x in []]] or [["1", "SHOP-1", "Start now", "w", "none", "-"], ["2", "SHOP-2", "Next", "w", "SHOP-1", "-"], ["3", "SHOP-3", "Defer", "w", "none", "-"]]))
     assert "not in the register: ZZ-1" in T.check_plan(b, GOOD.replace("SHOP-4", "ZZ-1"))
     assert "listed more than once: SHOP-1" in T.check_plan(b, GOOD.replace("| SHOP-4 |", "| SHOP-1 |"))
+    assert "Depends on must match the register (SHOP-1)" in T.check_plan(b, GOOD.replace("| SHOP-1 | None |\n| 3 |", "| none | None |\n| 3 |"))
+    assert "Rank cells must be plain integers: 2." in T.check_plan(b, GOOD.replace("| 2 | SHOP-2 |", "| 2. | SHOP-2 |"))
     assert "Ranks must run 1, 2, 3" in T.check_plan(b, GOOD.replace("| 4 |", "| 7 |"))
     assert "Decision must be" in T.check_plan(b, GOOD.replace("Defer", "Maybe"))
     assert "need 6 cells" in T.check_plan(b, GOOD.replace("| none | None |", "| none |", 1))

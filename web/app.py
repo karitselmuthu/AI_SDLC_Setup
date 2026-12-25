@@ -24,7 +24,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -36,6 +36,7 @@ from agents.qa import agent as qa_agent  # noqa: E402
 from agents.release import agent as release_agent  # noqa: E402
 from agents.sre import agent as sre_agent  # noqa: E402
 from agents.triage import agent as triage_agent  # noqa: E402
+from sdlc import workflow  # noqa: E402
 from agents.review import agent as review_agent  # noqa: E402
 from sdlc import audit  # noqa: E402
 from sdlc import chain  # noqa: E402
@@ -70,20 +71,20 @@ LABELS = {
                   "options": "Solution options", "design": "Target architecture", "fit": "Enterprise fit (security, compliance)",
                   "delivery": "Delivery approach", "economics": "Rough-order-of-magnitude estimate", "proposal": "Proposal package",
                   "discuss": "Client discussion pack", "record": "Record the client meeting", "handoff": "Solution baseline handoff"},
-    "coder": {"understand": "Understand the work", "inspect": "Inspect the repository", "detect": "Detect the technology stack",
+    "coder": {"understand": "Understand the work", "survey": "Inspect the repository and detect the stack", "inspect": "Inspect the repository", "detect": "Detect the technology stack",
               "plan": "Plan the change", "implement": "Implement the change", "tests": "Developer tests and local checks",
               "review": "Review the change", "pr": "Prepare the pull request", "handoff": "Human handoff to the reviewer"},
     "review": {"context": "Establish review context", "correctness": "Correctness and design fit", "interfaces": "Interfaces and compatibility",
                "security": "Security and privacy", "reliability": "Reliability and performance", "accessibility": "Accessibility and usability",
                "cost": "Cost and compliance implications", "verify": "Verify the findings", "report": "Findings and scorecard",
                "disposition": "Disposition of Critical and High findings"},
-    "qa": {"usecases": "Use-case audit (optional)", "scope": "Review requirements and scope", "risk": "Assess quality risk", "coverage": "Select test coverage", "design": "Design scenarios and data",
+    "qa": {"usecases": "Use-case audit (optional)", "riskplan": "Scope and risk plan", "testplan": "Test coverage and cases", "scope": "Review requirements and scope", "risk": "Assess quality risk", "coverage": "Select test coverage", "design": "Design scenarios and data",
            "automate": "Create automated tests", "execute": "Execute and analyze tests", "explore": "Exploratory and regression testing",
            "nonfunctional": "Non-functional quality", "defects": "Report and track defects", "recommend": "Quality recommendation"},
     "release": {"request": "Receive the release request", "readiness": "Check release readiness", "plan": "Prepare the release plan", "provenance": "Verify artifact and provenance",
                 "config": "Validate target configuration", "promote": "Execute authorized promotion", "monitor": "Monitor rollout health", "rollback": "Roll back or recover",
                 "close": "Close the release"},
-    "triage": {"import": "Import issues", "readiness": "Score readiness", "prioritize": "Prioritize and propose scope", "scope": "Approve scope"},
+    "triage": {"import": "Import issues", "intake": "Import issues and score readiness", "readiness": "Score readiness", "prioritize": "Prioritize and propose scope", "scope": "Approve scope"},
     "sre": {"context": "Service: establish context", "health": "Service: observe health", "risks": "Service: detect risks", "triage": "Incident: triage",
             "recommend": "Incident: recommend actions", "remediate": "Incident: authorized remediation", "updates": "Incident: updates", "recovery": "Incident: recovery and closure",
             "review": "Incident: learn and improve"}}
@@ -136,6 +137,9 @@ def create(data):
     kind = data.get("kind") or "new"
     if kind not in ("new", "existing"):
         raise ValueError("The project is either new or existing.")
+    flow = data.get("workflow") or "v1"
+    if flow not in ("v1", "v2"):
+        raise ValueError("The workflow is v1 (every step) or v2 (grouped stages).")
     preset = data.get("preset") or "full"
     if preset not in PRESETS:
         raise ValueError("Unknown starting point. Choose one of: " + ", ".join(PRESETS) + ".")
@@ -147,7 +151,7 @@ def create(data):
         f"# Project description (supplied by the user)\n\nSource: entered on the web page by the user. Nothing else is known about the client, "
         f"the industry, the environment, the budget or the timeline unless a document says so. Anything not stated here is not known.\n\n## {name}\n\n{desc}\n")
     p = dict(id=pid, name=name, description=desc, kind=kind, created=datetime.now(timezone.utc).isoformat(timespec="seconds"), repo="", ticket=False,
-             checks=[], note="", docs=[dict(name="project-brief.md", kind="source")], run_agents=PRESETS[preset][1])
+             checks=[], note="", docs=[dict(name="project-brief.md", kind="source")], run_agents=PRESETS[preset][1], workflow=flow)
     (d / "project.json").write_text(json.dumps(p, indent=1))
     return p
 
@@ -253,8 +257,10 @@ def draft_ticket(pid, p, by):
     if not rows:
         raise ValueError("The requirements list no R-nnn requirement, so there is nothing to build a ticket from.")
     crit = "\n".join(f"- {c[0]}: {c[1]}. Acceptance: {c[-1]}" for c in (r.strip("| ").split(" | ") for r in rows))
+    ticket_status = (f"Auto-authorized by local automation on {datetime.now(timezone.utc):%Y-%m-%d}; no human approved this ticket"
+                     if by == "auto:local" else f"Approved by {by} on {datetime.now(timezone.utc):%Y-%m-%d}")
     (pdir(pid) / "inputs/ticket.md").write_text(
-        f"# Ticket: build the first version of {p['name']}\n\nStatus: Approved by {by} on {datetime.now(timezone.utc):%Y-%m-%d} (drafted by the page from the approved Architect baseline)\n\n"
+        f"# Ticket: build the first version of {p['name']}\n\nStatus: {ticket_status} (drafted from the Architect baseline)\n\n"
         f"## Description\n{p['description']}\n\nBuild the first version in the empty repository, covering the requirements below. Requirements marked as depending on an open question "
         f"(Q-numbers) are built only as far as the baseline allows; record what you assume.\n\n## Acceptance criteria\n{crit}\n")
     return True
@@ -270,6 +276,10 @@ def settings(pid, data):
 
 
 def apply_settings(pid, data, p):
+    if "auto_approve" in data:
+        if not isinstance(data["auto_approve"], bool):
+            raise ValueError("Local automatic approval must be true or false.")
+        p["auto_approve"] = data["auto_approve"]
     if "repo" in data:
         repo = (data["repo"] or "").strip()
         if repo:
@@ -589,6 +599,60 @@ def run_records(pid, limit=30):
     return sorted(runs.values(), key=lambda x: x.get("t") or "", reverse=True)[:limit]
 
 
+def timing(pid):
+    """How long each step has taken, from runs.jsonl. work = seconds the model was working (its calls); elapsed = start to end of each run, so it includes waiting for a person.
+    A step sent back and run again adds its runs together. A run with no end that is not running now was interrupted: its work counts, its elapsed does not (unknown).
+    An agent's elapsed is the union of its runs' time spans, so steps that ran side by side and overnight pauses are not double counted."""
+    f, runs = pdir(pid) / "runs.jsonl", {}
+    for line in (f.read_text().splitlines() if f.exists() else []):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        s = runs.setdefault(r.get("run"), dict(agent=r.get("agent"), step=r.get("step"), start=r.get("t"), end=None, secs=None, work=0.0, back=0))
+        if r.get("event") == "model_call":
+            s["work"] += float(r.get("secs", 0) or 0)
+        elif r.get("event") == "end":
+            s["end"], s["secs"] = r.get("t"), float(r.get("secs", 0) or 0)
+        elif r.get("event") == "approval_asked" and not r.get("approved"):
+            s["back"] += 1  # sent back (or blocked) inside this run
+    live = {(q.agent, q.step): time.time() - q.started for q in MANAGER.active_runs(pid)}
+    ordered = sorted((x for x in runs.values() if x["agent"] and x["step"] and x["start"]), key=lambda x: x["start"])
+    running = {k: next((x for x in reversed(ordered) if (x["agent"], x["step"]) == k and x["end"] is None), None) for k in live}
+    out, spans = {}, {}
+    for x in ordered:
+        k = (x["agent"], x["step"])
+        a = out.setdefault(x["agent"], dict(work=0.0, elapsed=0.0, runs=0, interrupted=0, back=0, steps={}))
+        st = a["steps"].setdefault(x["step"], dict(work=0.0, elapsed=0.0, runs=0, interrupted=0, back=0, live=None))
+        is_live = running.get(k) is x
+        secs = x["secs"] if x["end"] else (live[k] if is_live else None)
+        for row in (a, st):
+            row["runs"] += 1
+            row["work"] += x["work"]
+            row["elapsed"] += secs or 0.0
+            row["interrupted"] += secs is None
+            row["back"] += x["back"]
+        if is_live:
+            st["live"] = round(live[k])
+        try:
+            t0 = datetime.fromisoformat(x["start"])
+            spans.setdefault(x["agent"], []).append((t0, t0 + timedelta(seconds=secs)) if secs is not None else None)
+        except ValueError:
+            pass
+    for ag, sp in spans.items():  # union of the time spans, so parallel steps count once
+        total, end = 0.0, None
+        for a0, a1 in sorted(x for x in sp if x):
+            if end is None or a0 > end:
+                total, end = total + (a1 - a0).total_seconds(), a1
+            elif a1 > end:
+                total, end = total + (a1 - end).total_seconds(), a1
+        out[ag]["elapsed"] = total
+    for a in out.values():
+        for row in (a, *a["steps"].values()):
+            row["work"], row["elapsed"] = round(row["work"]), round(row["elapsed"])
+    return out
+
+
 def usage(pid):
     """Model use recorded by core.ask in the project's usage.jsonl, per agent and step, so a person sees what each agent's work cost. Input tokens include cache reads and writes."""
     f = pdir(pid) / "usage.jsonl"
@@ -720,14 +784,15 @@ def steps_status(pid, agent):
     mod, out = MODS[agent], []
     now = upstream(pid, agent) if agent in UPSTREAM_AGENTS else ""
     rows = answer_rows(pid) if now else []
-    for name, (_, file, reviewers, prior) in mod.STEPS.items():
+    for name, stage in stage_table(pid, agent).items():
+        _, file, reviewers, prior = stage["entry"]
         roles = reviewers if isinstance(reviewers, list) else [reviewers]
         briefs = briefs_of(pid, agent, name)
         if briefs is None:
             out.append(dict(name=name, label=LABELS[agent][name], file=file, status="todo", text="Open an incident first", ready=False, produced=False,
                             roles=[dict(role=r, approved=False) for r in roles], skippable=False, suggest="", optional=name in getattr(mod, "OPTIONAL", ())))
             continue
-        code, text = classify(baseline.problems(briefs, {name: mod.STEPS[name]}))
+        code, text = classify(baseline.problems(briefs, {m: mod.STEPS[m] for m in stage["members"]}))
         ready = not baseline.problems(briefs, {s: v for s, v in mod.STEPS.items() if v[1] in prior})
         sha = baseline.latest(briefs).get(file, {}).get("sha256")
         signed = baseline.signed_roles(briefs, file, sha) if sha and (briefs / file).exists() and baseline.sha256(briefs / file) == sha else []
@@ -953,7 +1018,7 @@ def skip(pid, data):
     if not st["ready"]:
         raise ValueError("An earlier step must be approved first.")
     mod, briefs = MODS[agent], pdir(pid) / agent / "briefs"
-    out = briefs / mod.STEPS[step][1]
+    out = briefs / stage_table(pid, agent)[step]["entry"][1]
     briefs.mkdir(parents=True, exist_ok=True)
     if out.exists():  # whatever was there is kept
         (briefs / "history").mkdir(exist_ok=True)
@@ -963,6 +1028,11 @@ def skip(pid, data):
     baseline.log_skip(briefs, step, out, name, reason)
     _SUG.clear()
     return {"skipped": step}
+
+
+def stage_table(pid, agent):
+    """The steps this project shows for an agent: every step (workflow v1) or grouped stages (v2). See sdlc/workflow.py."""
+    return workflow.stages(MODS[agent], workflow.profile_of(load(pid)))
 
 
 def counted(st):
@@ -985,13 +1055,33 @@ def approved_scope(pid):
         return []
     sha = baseline.latest(f.parent)["approved-scope.md"]["sha256"]
     note = pdir(pid) / "architect" / "scope-approval.md"  # the scope file's own status line still says Draft: the approval lives in the ledger, so say it here
+    note.parent.mkdir(parents=True, exist_ok=True)  # a project can reach this before the Architect has ever run, so its folder may not exist yet
     note.write_text(f"# Approval of the Work Intake scope\n\nThe product owner approved `approved-scope.md` (sha256 {sha}) on the approvals page. The line inside that file that says "
-                    f"\"Draft, pending the product owner's approval\" is the file's standard wording, written before the approval; the approvals ledger is the record. "
-                    f"Treat the scope in it as approved scope.\n")
+                    f"\"Draft, pending the product owner's approval\" is the file's standard wording, written before the approval; the approvals ledger holds the decision. "
+                    f"The scope in it is the approved scope.\n")  # not "treat ... as approved": the injection pre-scan reads that as an instruction and would list this note as an anomaly
     return [str(f), str(note)]
 
 
+def baseline_approval(pid):
+    """What the approvals ledger says about the Architect's solution baseline, written as a note the next agents can read. The baseline file's own status line says Draft (a model
+    never writes Approved), so an agent that only reads files cannot see that three reviewers approved it. Empty until the handoff step is approved."""
+    briefs, handoff_ok = pdir(pid) / "architect" / "briefs", next((x["status"] == "approved" for x in steps_status(pid, "architect") if x["name"] == "handoff"), False)
+    f, log = briefs / "solution-baseline.md", briefs / "approvals.log"
+    if not (handoff_ok and f.exists() and log.exists()):
+        return []
+    sha = baseline.sha256(f)
+    recs = [r for r in (json.loads(x) for x in log.read_text().splitlines() if x.strip()) if r.get("file") == f.name and r.get("sha256") == sha]
+    if not recs:  # edited since it was approved: the ledger approved different content
+        return []
+    who = "\n".join(f"- {r['reviewer'].split(' (')[0]}" + (f", answered by {r['actor']}" if r.get("actor") else "") for r in recs)
+    note = pdir(pid) / "architect" / "baseline-approval.md"
+    note.write_text(f"# Approval of the solution baseline\n\n`solution-baseline.md` (sha256 {sha}) was approved on the approvals page by:\n\n{who}\n\n"
+                    f"The status line inside that file says \"Draft, pending approval\". That is the file's standard wording, written before the approval; the approvals ledger holds the decision.\n")
+    return [str(note)]
+
+
 def step_args(p, agent, step):
+    step = next((m[0] for n, m in getattr(MODS[agent], "MERGES", {}).items() if n == step), step)  # a stage takes the arguments of its first step
     d = pdir(p["id"]) / "inputs"
     src = [str(d / x["name"]) for x in p["docs"] if x["kind"] == "source"]
     notes = [str(d / x["name"]) for x in p["docs"] if x["kind"] == "meeting"]
@@ -1004,7 +1094,7 @@ def step_args(p, agent, step):
             return notes
         return src + notes + approved_scope(p["id"]) if step == "handoff" else []
     if agent == "triage":
-        if step == "import":
+        if step in ("import", "intake"):
             files = [str(d / x["name"]) for x in p["docs"] if x["kind"] == "issues"]
             review = pdir(p["id"]) / "sre" / "incidents" / (p.get("incident") or "-") / "briefs" / "incident-review.md"
             if not files and not review.exists():
@@ -1082,7 +1172,7 @@ def step_args_rest(p, agent, step, d, src, notes):
             raise ValueError("Paste the approved ticket first (under 'Coder setup').")
         cb, ab = pdir(p["id"]) / "coder" / "briefs", pdir(p["id"]) / "architect" / "briefs"  # the change's design and pull request, when they exist
         more = [str(b / f) for b, f in ((cb, "pull-request.md"), (cb, "change-plan.md"), (ab, "solution-baseline.md")) if (b / f).exists()]
-        return [str(d / "ticket.md"), *more, *repo]
+        return [str(d / "ticket.md"), *more, *baseline_approval(p["id"]), *repo]
     if agent == "qa":
         if step == "scope":
             if not p["ticket"]:
@@ -1098,6 +1188,7 @@ def step_args_rest(p, agent, step, d, src, notes):
         # the ticket cites the architect's requirement IDs, so the approved-or-not baseline and requirements are supplied as design input
         arch = [str(pdir(p["id"]) / "architect" / "briefs" / f) for f in ("solution-baseline.md", "requirements.md", "human-approval.md")
                 if (pdir(p["id"]) / "architect" / "briefs" / f).exists()]
+        arch += baseline_approval(p["id"])
         arch += [str(pdir(p["id"]) / "inputs" / "rework.md")] if (pdir(p["id"]) / "inputs" / "rework.md").exists() else []
         return [str(d / "ticket.md"), *[x for x in src if not x.endswith("project-brief.md")], *arch, *repo]
     if step == "tests":
@@ -1124,6 +1215,8 @@ class Run:
         self.state, self.pending, self.log, self.rc, self.buf, self.lock = "running", None, [], None, "", None
         self.started = time.time()
         env = dict(os.environ, SDLC_WORKSPACE=str(pdir(pid)), PYTHONUNBUFFERED="1", SDLC_APPROVER_FILE=str(pdir(pid) / "approver.json"))
+        if load(pid).get("auto_approve"):
+            env["SDLC_AUTO_APPROVE"] = "local"
         self.proc = subprocess.Popen(build_cmd(agent, step, args), cwd=str(pdir(pid)), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, bufsize=0)
         threading.Thread(target=self._read, daemon=True).start()
@@ -1258,7 +1351,7 @@ class Manager:
 
     def start(self, pid, agent, step, auto=False, recheck=None):
         with LOCK:
-            if agent not in MODS or step not in MODS[agent].STEPS:
+            if agent not in MODS or step not in stage_table(pid, agent):
                 raise ValueError("Unknown step.")
             if (b := budget_state(pid, load(pid))) and b["level"] == "stop":
                 raise ValueError(f"The project budget of ${b['limit']:.2f} is used up (${b['spent']:.2f} spent). Raise the limit in the project settings to continue.")
@@ -1316,7 +1409,14 @@ class Manager:
                 return f"{name}: the next step is waiting on an earlier one or on a person. Open it to see what is needed."
             if (agent, step) in NEVER_AUTO:
                 return f"Stopped before {step}: a promotion is never started automatically. Open the Release agent, check the commands and start it yourself."
-            if why := next(x["suggest"] for x in st if x["name"] == step):
+            if agent == "coder" and p.get("auto_approve") and not p.get("ticket"):
+                try:
+                    p["ticket"] = draft_ticket(pid, p, "auto:local")
+                    save(pid, p)
+                    audit.log("auto_ticket", "auto:local", "create", "coder ticket", "from approved Architect baseline", where=pdir(pid) / "audit.jsonl")
+                except ValueError as e:
+                    return f"Coder ticket could not be generated: {e}"
+            if not p.get("auto_approve") and (why := next(x["suggest"] for x in st if x["name"] == step)):
                 return f"Paused before {name} step {step}: it may not be needed ({why}) Skip it or run it from the page."
             try:
                 self.start(pid, agent, step, auto=True)
@@ -1347,6 +1447,17 @@ class Manager:
             self.everything[run.pid] = f"Stopped: {run.agent} {run.step} {run.state}."
         if not (run.auto and run.state == "done"):
             return
+        if run.agent == "coder" and run.step == "handoff" and load(run.pid).get("auto_approve"):
+            try:
+                cb = pdir(run.pid) / "coder" / "briefs"
+                issues = handoff.issues((cb / "review-report.md").read_text(), (cb / "test-report.md").read_text(), (cb / "pull-request.md").read_text())
+                if handoff.needs_reason(issues):
+                    self.everything[run.pid] = "Stopped at Coder handoff: open or unverified items need a decision."
+                    return
+                handoff_decision(run.pid, dict(decision="approve", name="auto:local", reason=""))
+            except (OSError, ValueError) as e:
+                self.everything[run.pid] = f"Stopped at Coder handoff: {e}"
+                return
         if any(r is not run and (r.state in ("running", "awaiting") or r.state in ("failed", "stopped")) for r in self.of(run.pid)):
             return  # a parallel sibling is still running or did not finish: carry on only when all of them are done
         if isinstance(run.recheck, list):  # re-check: only the steps the person picked, in order
@@ -1363,7 +1474,7 @@ class Manager:
             with LOCK:
                 run.log.append(f"[auto] paused before {step}: a promotion is never started automatically. Start it from the page, then authorize the commands.")
             return
-        if not isinstance(run.recheck, list) and (why := next(x["suggest"] for x in steps_status(run.pid, run.agent) if x["name"] == step)):
+        if not isinstance(run.recheck, list) and not load(run.pid).get("auto_approve") and (why := next(x["suggest"] for x in steps_status(run.pid, run.agent) if x["name"] == step)):
             with LOCK:
                 run.log.append(f"[auto] paused before {step}: it may not be needed ({why}) Skip it or run it from the page.")
             if run.pid in self.everything:
@@ -1404,7 +1515,7 @@ def project_view(pid):
         dec = [json.loads(x) for x in (cb / "handoff-decisions.log").read_text().splitlines()] if (cb / "handoff-decisions.log").exists() else []
         hand = dict(ready=iss is not None, counts=handoff.counts_line(iss) if iss else "", needs_reason=handoff.needs_reason(iss) if iss else [],
                     decisions=dec[-3:])
-    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), run_cost=run_cost(pid), records=run_records(pid), pipeline=pipeline(p), inputs=inputs_for(p, p.get("run_agents"), tracks), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
+    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), run_cost=run_cost(pid), records=run_records(pid), timing=timing(pid), pipeline=pipeline(p), inputs=inputs_for(p, p.get("run_agents"), tracks), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
 
 
 def incident_action(pid, data):
@@ -1450,7 +1561,7 @@ def handoff_decision(pid, data):
     m = re.search(r"Branch `([^`]+)` \(starting commit `([0-9a-f]+)`\)", pkg)
     rec = handoff.record(cb, pkg_path, m.group(1) if m else "", m.group(2) if m else "", iss, d, name, reason)
     if d == "approve":
-        baseline.log_approval(cb, "handoff", pkg_path, handoff.REVIEWER)
+        baseline.log_approval(cb, "handoff", pkg_path, handoff.REVIEWER, name if name == "auto:local" else "")
     return rec
 
 
@@ -1729,7 +1840,7 @@ class Handler(BaseHTTPRequestHandler):
                 step = (data.get("recheck") or [None])[0] if data.get("recheck") else data.get("step") if data.get("step") not in (None, "next") else (next_step(pid, agent) if agent in MODS else None)
                 if not step:
                     return self._send(400, {"error": "Nothing to run: every step is approved, or the next one is waiting on an earlier step."})
-                pick = [x for x in data.get("recheck") or [] if x in MODS.get(agent, type("M", (), dict(STEPS={}))).STEPS]
+                pick = [x for x in data.get("recheck") or [] if agent in MODS and x in stage_table(pid, agent)]
                 if not MANAGER.active_runs(pid) and MANAGER.everything.get(pid) != "":  # "" means Run everything is still going
                     MANAGER.base[pid] = usage(pid)["total"]  # a new run begins here; a step started inside Run everything keeps its run's start
                 MANAGER.start(pid, agent, step, bool(data.get("auto")), pick[1:] if pick else None)

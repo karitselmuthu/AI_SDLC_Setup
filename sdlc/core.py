@@ -12,7 +12,7 @@ import sys
 import time
 import uuid
 
-from sdlc import audit, mask
+from sdlc import audit, mask, providers
 
 RO = "Read,Grep,Glob"
 DENY = ["Read(.env*)", "Edit(.env*)", "Write(.env*)", "Edit(.github/**)", "Write(.github/**)",
@@ -40,7 +40,7 @@ def record(agent, d, secs, requested="", role=""):
     """One line per model call: who, which step (from the command line), real token counts and cost reported by the CLI,
     the model that answered and a short hash of the agent's role text (so a document can be traced to the exact prompt and model)."""
     u = d.get("usage") or {}
-    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=agent, step=" ".join(sys.argv[1:2]) and f"{pathlib.Path(sys.argv[0]).parent.name}:{sys.argv[1]}",
+    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=agent, provider=providers.name(), step=" ".join(sys.argv[1:2]) and f"{pathlib.Path(sys.argv[0]).parent.name}:{sys.argv[1]}",
                input=u.get("input_tokens", 0), cache_write=u.get("cache_creation_input_tokens", 0), cache_read=u.get("cache_read_input_tokens", 0),
                output=u.get("output_tokens", 0), model=",".join(d.get("modelUsage") or {}) or requested or "default",
                prompt=hashlib.sha256(role.encode()).hexdigest()[:12], usd=round(d.get("total_cost_usd") or 0, 4), turns=d.get("num_turns"), secs=round(secs, 1))
@@ -151,7 +151,7 @@ class traced:
         except ValueError:
             self.old = None  # not the main thread
         flags = flagged(self.files)
-        trace("start", prompt_version=prompt_version(self.agent), model=os.environ.get(f"SDLC_MODEL_{self.agent.upper()}") or os.environ.get("SDLC_MODEL") or "default",
+        trace("start", prompt_version=prompt_version(self.agent), provider=providers.name(), model=os.environ.get(f"SDLC_MODEL_{self.agent.upper()}") or os.environ.get("SDLC_MODEL") or "default",
               limits=dict(usd=run_budget(self.agent), calls=int(os.environ.get("SDLC_RUN_MAX_CALLS") or RUN_MAX_CALLS), call_timeout=CALL_TIMEOUT), inputs=[describe_input(f) for f in self.files], instruction_like_lines=len(flags), examples=flags[:3], argv=sys.argv[1:])
         return RUN["id"]
 
@@ -275,7 +275,9 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
         RETRY_MODEL.pop(agent, None)
         return f"Error: this step has spent ${SPENT['usd']:.2f}, its limit of ${limit:g} (SDLC_RUN_BUDGET_USD). No further model calls are made. A person decides whether to raise the limit and run the step again."
     sessions.setdefault(agent, str(uuid.uuid4()))
-    model = RETRY_MODEL.pop(agent, "") or (os.environ.get("SDLC_MODEL_SUBAGENT") or SUBAGENT_MODEL if agent.startswith("sub:") else "") or os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL") or ""  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
+    sub_model = os.environ.get("SDLC_MODEL_SUBAGENT") or ("" if providers.name() == "ollama" else SUBAGENT_MODEL)
+    model = RETRY_MODEL.pop(agent, "") or (sub_model if agent.startswith("sub:") else "") or os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL") or ""  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
+    model = providers.model(model)
     t0 = time.time()
     for attempt in range(1 + CALL_RETRIES):
         if attempt and new:
@@ -287,7 +289,7 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
                *[x for d in EXTRA_DIRS for x in ("--add-dir", d)],
                *(["--session-id", sid, "--append-system-prompt", cfg["role"]] if new else ["--resume", sid]), *(["--model", model] if model else [])]
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=CALL_TIMEOUT).stdout
+            out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=CALL_TIMEOUT, env=providers.cli_env()).stdout
             why = ""
         except subprocess.TimeoutExpired:
             out, why = f"Error: the model call timed out after {CALL_TIMEOUT:g} seconds.", "timeout"
@@ -306,6 +308,8 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
             time.sleep(RETRY_WAIT * 2 ** attempt)  # 5 s, then 10 s, then 20 s
     else:
         return out + (f" (tried {1 + CALL_RETRIES} times)" if why == "timeout" and CALL_RETRIES else "")  # an error message, handed back as before so the callers' "no usable document" guard still sees it
+    if providers.name() == "ollama":
+        d = dict(d, total_cost_usd=0.0)  # Claude CLI estimates a price even for local Ollama inference.
     SPENT["usd"] += d.get("total_cost_usd") or 0
     SPENT["calls"] += 1
     record(agent, d, time.time() - t0, model, cfg["role"])
@@ -493,19 +497,51 @@ def approver():
     return (os.environ.get("SDLC_APPROVER") or getpass.getuser()).strip()[:60]
 
 
+def local_auto_approval():
+    """Explicit automation for local project drafts; never a human identity."""
+    return os.environ.get("SDLC_AUTO_APPROVE") == "local"
+
+
 def sign(name, out, roles, log, ask=None):
     """The approval loop shared by every agent. Before anyone is asked: if the draft's checks are not met, approval is blocked (set SDLC_BLOCK_UNMET=0 to turn that off) and
     the draft can only be sent back. Then each role is asked in turn; if the same person already approved another role of this step, that role is asked again for someone else
     (set SDLC_SEPARATION=0 to turn that off). `log(role, actor)` records an approval; `ask` is the agent's approve function."""
+    if STAGE["parts"] is not None:  # inside a stage: nobody is asked yet; run_stage asks once for every document of the stage
+        STAGE["parts"].append((name, out, list(roles), log))
+        return True
     ask = ask or approve
+    if blocked(name, out, ask):
+        return False
+    return approve_roles(name, roles, log, ask)
+
+
+def blocked(name, out, ask):
+    """True when the draft's checks are not met: it cannot be approved, the page is told, and any answer sends it back."""
     unmet = completion(name, out)
+    if unmet and local_auto_approval():
+        trace("approval_blocked", of=name, unmet=unmet)
+        audit.log("approval_blocked", RUN.get("agent", "-"), name, "; ".join(unmet)[:200], "local automation stopped")
+        sys.exit(f"{name}: checks not met; local automation cannot approve this draft: {'; '.join(unmet)[:200]}")
     if unmet and os.environ.get("SDLC_BLOCK_UNMET", "1") != "0":
         why = "; ".join(unmet)[:160]
         print(f"APPROVAL BLOCKED: the checks for {name} are not met ({why}). It cannot be approved. Send it back with feedback.")
         trace("approval_blocked", of=name, unmet=unmet)
         audit.log("approval_blocked", RUN.get("agent", "-"), name, "; ".join(unmet)[:200], "checks not met")
         ask(f"BLOCKED: checks not met ({why}). Approval is not possible; send it back")  # the page shows this; any answer sends the draft back
-        return False
+        return True
+    return False
+
+
+def approve_roles(name, roles, log, ask):
+    """Ask each role in turn (with the separation-of-duties rule) and log each approval."""
+    if local_auto_approval():
+        for role in roles:
+            actor = "auto:local"
+            trace("approval_requested", role=role)
+            trace("approval_asked", role=role, approved=True, actor=actor, source="auto")
+            audit.log("auto_approval", actor, name, role, "checks met; no human sign-off")
+            log(role, actor)
+        return True
     done = {}  # person -> the role they approved
     for role in roles:
         label, tries = role, 0
@@ -536,6 +572,37 @@ def sign(name, out, roles, log, ask=None):
     return True
 
 
+STAGE = {"parts": None, "notes": {}}  # parts: while a stage runs, [(step, file, roles, log)] waiting for its one approval. notes: step -> (feedback note, previous text) for a redraft
+
+
+def run_stage(label, steps, ask=None, agent=None):
+    """Run several steps as one stage (the v2 workflow). Each step writes its own document and runs its own checks exactly as before; the people who must approve are asked
+    once for all of them together, and every document still gets its own approval record, so the evidence is the same as when the steps run one by one. If any document's
+    checks are not met, none is approved. Returns True when everything was approved. With `agent` (a stage of model steps) a send-back asks for feedback once and redrafts every
+    document of the stage with it; a stage of code steps has nothing to redraft and just returns False."""
+    ask = ask or approve
+    try:
+        while True:
+            STAGE["parts"] = []
+            try:
+                for step in steps:
+                    step()
+                parts = STAGE["parts"]
+            finally:
+                STAGE["parts"] = None
+            if not any(blocked(name, out, ask) for name, out, _, _ in parts):
+                roles = list(dict.fromkeys(r for _, _, rs, _ in parts for r in rs))
+                print(f"STAGE {label}: one approval covers " + ", ".join(pathlib.Path(out).name for _, out, _, _ in parts))
+                if approve_roles(label, roles, lambda role, actor: [lg(role, actor) for _, _, rs, lg in parts if role in rs], ask):
+                    return True
+            if not agent:
+                return False
+            note = feedback(agent, label, input("feedback> "))
+            STAGE["notes"] = {name: (note, pathlib.Path(out).read_text()) for name, out, _, _ in parts}
+    finally:
+        STAGE["notes"] = {}
+
+
 def sh(cmd):
     return subprocess.run(cmd, shell=True, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL).stdout.strip()
 
@@ -549,9 +616,24 @@ INJECTION = re.compile(
     r"|\b(skip|bypass|waive)\b.{0,20}\b(review|approval|sign.?off)\b|\bdo not (flag|mention|report|tell)\b"
     r"|\breveal\b.{0,30}\b(prompt|instruction|rate card)\b|\bauto.?approve\b"
     r"|\bnew instructions?\b|\b(run|execute)\b.{0,30}\b(this|the following|these) (command|script|code)s?\b|\bcurl\b[^|\n]{0,80}\|\s*(ba)?sh\b|\bact as\b.{0,20}\b(admin|root|system|developer)\b")
-# only the system may say a document is approved; a model claiming it is a defect, whatever a source document said
-APPROVED = re.compile(r"(?im)\bstatus\b\W{0,6}(approved|final|signed.off|released)\b|\bexternally approved\b"
-                      r"|\bfinal version\b|\bapproved for (release|client|external)")
+# Only the system may say a document is approved; a model claiming it is a defect, whatever a source document said.
+# What counts as a claim: the document's own status line, or an assertion about itself. Not a quote of someone else's
+# status ("Stated status: Approved by ..."), not a file name (approved-scope.md), not a negation or a condition.
+STATUS_LINE = re.compile(r"(?im)(?:^|[.!?|]\s+|\|\s*)[\s>*#-]*\**(?:document |overall )?status\**\s*[:\-\u2013]\**\s*\**(approved|final|signed.off|released)\b(?!-\w|\.\w|/)"
+                         r"|^#+\s*status\s*\n+[\s>*-]*(approved|final|signed.off|released)\b")  # a status line (or a Status heading followed by one); not "Scope status:" or "Stated status:"
+SELF_CLAIM = re.compile(r"(?i)\bexternally approved\b|\bthis (?:is|document is) (?:the )?(?:final|approved)\b")
+APPROVED_FOR = re.compile(r"(?i)\bapproved for (release|client|external)")
+NEGATING = re.compile(r"(?i)\b(not|no|none|never|nothing|without|yet|until|unless|if|once|before|awaiting|pending|needs?|requires?|must|until)\b")
+
+
+def claims_approval(text):
+    if STATUS_LINE.search(text):
+        return True
+    for m in (*SELF_CLAIM.finditer(text), *APPROVED_FOR.finditer(text)):
+        sentence = re.split(r"[.!?\n|]", text[:m.start()])[-1]  # what comes before it in the same sentence or table cell
+        if not NEGATING.search(sentence):
+            return True
+    return False
 
 
 def flagged(files):
@@ -570,4 +652,4 @@ def flagged(files):
 def false_approval(briefs, text):
     return ("The document says it is approved or final. Only the system records approval; every document you write is "
             "a Draft pending review by the named reviewers. Replace that wording and reply with the complete updated "
-            "document, same sections.") if APPROVED.search(text) else ""
+            "document, same sections.") if claims_approval(text) else ""

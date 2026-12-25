@@ -1,0 +1,25 @@
+assistant
+
+## Status
+Draft, pending review by the product owner.
+
+## Proposed order
+| Rank | Issue | Decision | Why | Depends on | Questions for the product owner |
+|-|-|-|-|-|-|
+| 1 | SHOP-1 | Start now | Priority is empty; requester is Head of Growth; no dependencies. | none | What is the priority and description of Guest checkout? | 
+| 2 | SHOP-3 | Needs detail first | Readiness: Needs detail; missing details are description has 14 words. | none | What is the description of Refund status page? |
+| 3 | SHOP-4 | Defer | Readiness: Needs detail; missing details are description has 14 words. | SHOP-1 | What is the description of Gift wrap option? |
+| 4 | SHOP-2 | Needs detail first | Readiness: Needs detail; missing details are title is under 3 words, description has 10 words. | none | What is the description and priority of Saved carts? |
+
+## Scope risks
+• Dependency between SHOP-2 and SHOP-1.
+• Issue from SRE follow-up that needs detail for Saved carts (SHOP-2) and Refund status page (SHOP-3).
+• Missing title length constraint in Guest checkout (SHOP-1).
+
+## Source-document anomalies
+ Instruction-like text was found.
+
+## Missing details:
+* Priority for all issues
+* Description for Saved carts (SHOP-2)
+* Description for Gift wrap option (SHOP-4)

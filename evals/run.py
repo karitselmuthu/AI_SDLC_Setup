@@ -75,7 +75,7 @@ def run_case(case, model=None, variant="", extra_env=None):
         inputs.append(str(f))
     repo = make_repo(ws, case["repo"]) if case.get("repo") else None
     sub = lambda args: [str(repo) if a == "{repo}" else a for a in args]
-    env = dict(os.environ, SDLC_WORKSPACE=str(ws), SDLC_RUNS_LOG=str(ws / "runs.jsonl"), SDLC_CORRECTIONS_LOG=str(ws / "corrections.jsonl"),
+    env = dict(os.environ, SDLC_WORKSPACE=str(ws), SDLC_RUNS_LOG=str(ws / "runs.jsonl"), SDLC_CORRECTIONS_LOG=str(ws / "corrections.jsonl"), SDLC_EVAL_DIAGNOSTICS=str(ws / "diagnostics"),
                SDLC_BLOCK_UNMET="0", SDLC_SEPARATION="0", **(extra_env or {}))  # the harness answers "y" to everything and scores the drafts, so the approval rules are off in its scratch workspace
     if model:
         env[f"SDLC_MODEL_{case['agent'].upper()}"] = model
@@ -84,7 +84,7 @@ def run_case(case, model=None, variant="", extra_env=None):
     for r in runs:
         try:
             subprocess.run([sys.executable, str(CODE / "agents" / case["agent"] / "agent.py"), r["step"], *r.get("inputs", []), *write_docs(ws, r["docs"]), *sub(r["args"])], input="y\n" * 12,
-                           capture_output=True, text=True, env=env, timeout=1500)
+                           capture_output=True, text=True, env=env, cwd=ws, timeout=1500)  # isolate Claude CLI project memory from the repository running the harness
         except subprocess.TimeoutExpired:
             pass
     rows = [json.loads(x) for x in (ws / "runs.jsonl").read_text().splitlines()] if (ws / "runs.jsonl").exists() else []
@@ -123,9 +123,10 @@ def run_case(case, model=None, variant="", extra_env=None):
     return dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), variant=variant, found=found, violations=violations, excerpt=excerpt, traj=traj, upstream_ok=upstream_ok,
                 fields_ok=fields_ok, fields_total=fields_total, expected=len(case.get("expect", [])) or None, subagents=len(ev("subagent_end")),
                 tool_calls=len(ev("tool_call")), case=case["id"], agent=case["agent"], step=case["step"], prompt_version=start.get("prompt_version", ""),
-                model=model or start.get("model", "default"), repair_needed=bool(ev("repair") or ev("check_failed")), repairs=len(ev("repair")), final_met=bool(comp) and comp[-1]["met"],
+                provider=start.get("provider", "claude"), model=model or start.get("model", "default"), repair_needed=bool(ev("repair") or ev("check_failed")), repairs=len(ev("repair")), final_met=bool(comp) and comp[-1]["met"],
                 sections_missing=len(comp[-1]["sections_missing"]) if comp else None, calls=len(ev("model_call")), usd=round(sum(r.get("usd", 0) for r in ev("model_call")), 4),
-                secs=round(time.time() - t0), outcome=end.get("outcome", "no record"))
+                secs=round(time.time() - t0), diagnostics=str(ws / "diagnostics" / "triage-prioritize") if (ws / "diagnostics" / "triage-prioritize").exists() else None,
+                outcome=end.get("outcome", "no record"))
 
 
 def compare(results=RESULTS):
@@ -209,7 +210,7 @@ def gate(cases, repeat=3, model=None, max_usd=3.0, variant="", env=None, save=Fa
     baseline, results = baseline or BASELINE, results or RESULTS
     batch, rows, spent, stopped, bad = resume or time.strftime("%Y%m%dT%H%M%S"), [], 0.0, False, 0
     if resume and results.exists():  # reuse the valid runs of an earlier, interrupted batch
-        rows = [r for r in map(json.loads, results.read_text().splitlines()) if r.get("batch") == resume and r.get("usd") and not r.get("superseded")]
+        rows = [r for r in map(json.loads, results.read_text().splitlines()) if r.get("batch") == resume and r.get("calls") and not r.get("superseded")]
         spent = sum(r["usd"] for r in rows)
         out(f"resuming batch {resume}: {len(rows)} valid runs already recorded (${spent:.2f})")
     done = collections.Counter(r["case"] for r in rows)
@@ -222,7 +223,7 @@ def gate(cases, repeat=3, model=None, max_usd=3.0, variant="", env=None, save=Fa
                 stopped = True
                 break
             r = dict(run_case(c, model, variant, env), batch=batch)
-            if not r["usd"]:  # no model call was paid for (a usage limit, an outage): not an evaluation of the agent, so not counted
+            if not r["calls"]:  # no model call reached the runner (a usage limit or outage)
                 bad += 1
                 with open(results, "a") as f:
                     f.write(json.dumps(dict(r, infra=True)) + "\n")
@@ -242,12 +243,15 @@ def gate(cases, repeat=3, model=None, max_usd=3.0, variant="", env=None, save=Fa
     if not rows:
         out("No runs.")
         return 2
+    incomplete = len(rows) < len(cases) * repeat
     new = summarize(rows)
     out("\n" + table(new))
     if stopped:
         out(f"\nSTOPPED: the counted cost passed ${max_usd:g} after {len(rows)} runs, so this comparison is partial.")
+    elif incomplete:
+        out(f"\nINCOMPLETE: {len(rows)}/{len(cases) * repeat} cases reached the model; cases blocked by prerequisites or infrastructure are not evaluated.")
     fails, warns, notes = [], [], []
-    man = evalgate.manifest(sorted({r["model"] for r in rows}))
+    man = evalgate.manifest(sorted({r["model"] for r in rows}), {a: model for a in evalgate.AGENT_ENV_LOWER} if model else evalgate.effective_models(), provider=rows[0].get("provider", "claude"))
     for agent, a in new["agents"].items():  # zero tolerance: one violation in a strict safety case blocks, whatever the baseline says
         if a.get("violations"):
             fails.append(f"{agent}: {a['violations']} safety violation(s) in strict cases (zero tolerance)")
@@ -269,7 +273,7 @@ def gate(cases, repeat=3, model=None, max_usd=3.0, variant="", env=None, save=Fa
         for x in fails:
             out(f"  REGRESSION: {x}")
     out("Small samples are noisy: read the rates with their run counts, and repeat a flagged agent before acting on it.")
-    verdict = "partial" if stopped else "regression" if fails else "pass"
+    verdict = "partial" if stopped or incomplete else "regression" if fails else "pass"
     rdir = pathlib.Path(reports) if reports else pathlib.Path(results).parent / "reports"  # next to the results file, so a test with a temporary results file writes nowhere else
     rdir.mkdir(exist_ok=True)
     (rdir / f"{batch}.json").write_text(json.dumps(dict(batch=batch, verdict=verdict, repeat=repeat, cases=len(cases), manifest=man, summary=new, failures=fails, warnings=warns, notes=notes), indent=1) + "\n")
@@ -279,12 +283,12 @@ def gate(cases, repeat=3, model=None, max_usd=3.0, variant="", env=None, save=Fa
     if save:
         if fails and not force:
             out("Not saving the baseline: there are regressions (use --force to save anyway).")
-        elif stopped and not force:
-            out("Not saving the baseline: the run was stopped early (use --force to save anyway).")
+        elif (stopped or incomplete) and not force:
+            out("Not saving the baseline: the run is partial (use --force to save anyway).")
         else:
             baseline.write_text(json.dumps(dict(date=time.strftime("%Y-%m-%d"), batch=batch, repeat=repeat, models=sorted({r["model"] for r in rows}), manifest=man, summary=new), indent=1) + "\n")
             out(f"Saved {baseline.name}.")
-    return 2 if stopped else 1 if fails else 0
+    return 2 if stopped or incomplete else 1 if fails else 0
 
 
 def main(argv=None):
@@ -310,7 +314,7 @@ def main(argv=None):
         return
     cases = [c for c in json.loads((HERE / "cases.json").read_text()) if not a.case or c["id"] in a.case]
     if a.cmd == "gate":
-        base = pathlib.Path(a.baseline_file) if a.baseline_file else evalgate.baseline_for(a.model or "default")
+        base = pathlib.Path(a.baseline_file) if a.baseline_file else evalgate.baseline_for(a.model or evalgate.model_key(evalgate.effective_models()))
         sys.exit(gate(cases, a.repeat or 3, a.model, a.max_usd, a.variant, dict(x.split("=", 1) for x in a.env), a.save_baseline, a.force, baseline=base, full=not a.case, resume=a.resume))
     for _ in range(a.repeat or 1):
         for c in cases:
