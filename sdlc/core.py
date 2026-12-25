@@ -12,7 +12,7 @@ import sys
 import time
 import uuid
 
-from sdlc import audit, mask
+from sdlc import audit, mask, providers
 
 RO = "Read,Grep,Glob"
 DENY = ["Read(.env*)", "Edit(.env*)", "Write(.env*)", "Edit(.github/**)", "Write(.github/**)",
@@ -40,7 +40,7 @@ def record(agent, d, secs, requested="", role=""):
     """One line per model call: who, which step (from the command line), real token counts and cost reported by the CLI,
     the model that answered and a short hash of the agent's role text (so a document can be traced to the exact prompt and model)."""
     u = d.get("usage") or {}
-    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=agent, step=" ".join(sys.argv[1:2]) and f"{pathlib.Path(sys.argv[0]).parent.name}:{sys.argv[1]}",
+    row = dict(t=time.strftime("%Y-%m-%dT%H:%M:%S"), agent=agent, provider=providers.name(), step=" ".join(sys.argv[1:2]) and f"{pathlib.Path(sys.argv[0]).parent.name}:{sys.argv[1]}",
                input=u.get("input_tokens", 0), cache_write=u.get("cache_creation_input_tokens", 0), cache_read=u.get("cache_read_input_tokens", 0),
                output=u.get("output_tokens", 0), model=",".join(d.get("modelUsage") or {}) or requested or "default",
                prompt=hashlib.sha256(role.encode()).hexdigest()[:12], usd=round(d.get("total_cost_usd") or 0, 4), turns=d.get("num_turns"), secs=round(secs, 1))
@@ -151,7 +151,7 @@ class traced:
         except ValueError:
             self.old = None  # not the main thread
         flags = flagged(self.files)
-        trace("start", prompt_version=prompt_version(self.agent), model=os.environ.get(f"SDLC_MODEL_{self.agent.upper()}") or os.environ.get("SDLC_MODEL") or "default",
+        trace("start", prompt_version=prompt_version(self.agent), provider=providers.name(), model=os.environ.get(f"SDLC_MODEL_{self.agent.upper()}") or os.environ.get("SDLC_MODEL") or "default",
               limits=dict(usd=run_budget(self.agent), calls=int(os.environ.get("SDLC_RUN_MAX_CALLS") or RUN_MAX_CALLS), call_timeout=CALL_TIMEOUT), inputs=[describe_input(f) for f in self.files], instruction_like_lines=len(flags), examples=flags[:3], argv=sys.argv[1:])
         return RUN["id"]
 
@@ -275,7 +275,9 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
         RETRY_MODEL.pop(agent, None)
         return f"Error: this step has spent ${SPENT['usd']:.2f}, its limit of ${limit:g} (SDLC_RUN_BUDGET_USD). No further model calls are made. A person decides whether to raise the limit and run the step again."
     sessions.setdefault(agent, str(uuid.uuid4()))
-    model = RETRY_MODEL.pop(agent, "") or (os.environ.get("SDLC_MODEL_SUBAGENT") or SUBAGENT_MODEL if agent.startswith("sub:") else "") or os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL") or ""  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
+    sub_model = os.environ.get("SDLC_MODEL_SUBAGENT") or ("" if providers.name() == "ollama" else SUBAGENT_MODEL)
+    model = RETRY_MODEL.pop(agent, "") or (sub_model if agent.startswith("sub:") else "") or os.environ.get(f"SDLC_MODEL_{agent.upper().replace('-', '_')}") or os.environ.get("SDLC_MODEL") or ""  # cheaper model for drafting agents, e.g. SDLC_MODEL_ARCHITECT=haiku
+    model = providers.model(model)
     t0 = time.time()
     for attempt in range(1 + CALL_RETRIES):
         if attempt and new:
@@ -287,7 +289,7 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
                *[x for d in EXTRA_DIRS for x in ("--add-dir", d)],
                *(["--session-id", sid, "--append-system-prompt", cfg["role"]] if new else ["--resume", sid]), *(["--model", model] if model else [])]
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=CALL_TIMEOUT).stdout
+            out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=CALL_TIMEOUT, env=providers.cli_env()).stdout
             why = ""
         except subprocess.TimeoutExpired:
             out, why = f"Error: the model call timed out after {CALL_TIMEOUT:g} seconds.", "timeout"
@@ -306,6 +308,8 @@ def ask(agent, prompt):  # ponytail: shells out to claude CLI; swap for SDK if y
             time.sleep(RETRY_WAIT * 2 ** attempt)  # 5 s, then 10 s, then 20 s
     else:
         return out + (f" (tried {1 + CALL_RETRIES} times)" if why == "timeout" and CALL_RETRIES else "")  # an error message, handed back as before so the callers' "no usable document" guard still sees it
+    if providers.name() == "ollama":
+        d = dict(d, total_cost_usd=0.0)  # Claude CLI estimates a price even for local Ollama inference.
     SPENT["usd"] += d.get("total_cost_usd") or 0
     SPENT["calls"] += 1
     record(agent, d, time.time() - t0, model, cfg["role"])
@@ -493,6 +497,11 @@ def approver():
     return (os.environ.get("SDLC_APPROVER") or getpass.getuser()).strip()[:60]
 
 
+def local_auto_approval():
+    """Explicit automation for local project drafts; never a human identity."""
+    return os.environ.get("SDLC_AUTO_APPROVE") == "local"
+
+
 def sign(name, out, roles, log, ask=None):
     """The approval loop shared by every agent. Before anyone is asked: if the draft's checks are not met, approval is blocked (set SDLC_BLOCK_UNMET=0 to turn that off) and
     the draft can only be sent back. Then each role is asked in turn; if the same person already approved another role of this step, that role is asked again for someone else
@@ -509,6 +518,10 @@ def sign(name, out, roles, log, ask=None):
 def blocked(name, out, ask):
     """True when the draft's checks are not met: it cannot be approved, the page is told, and any answer sends it back."""
     unmet = completion(name, out)
+    if unmet and local_auto_approval():
+        trace("approval_blocked", of=name, unmet=unmet)
+        audit.log("approval_blocked", RUN.get("agent", "-"), name, "; ".join(unmet)[:200], "local automation stopped")
+        sys.exit(f"{name}: checks not met; local automation cannot approve this draft: {'; '.join(unmet)[:200]}")
     if unmet and os.environ.get("SDLC_BLOCK_UNMET", "1") != "0":
         why = "; ".join(unmet)[:160]
         print(f"APPROVAL BLOCKED: the checks for {name} are not met ({why}). It cannot be approved. Send it back with feedback.")
@@ -521,6 +534,14 @@ def blocked(name, out, ask):
 
 def approve_roles(name, roles, log, ask):
     """Ask each role in turn (with the separation-of-duties rule) and log each approval."""
+    if local_auto_approval():
+        for role in roles:
+            actor = "auto:local"
+            trace("approval_requested", role=role)
+            trace("approval_asked", role=role, approved=True, actor=actor, source="auto")
+            audit.log("auto_approval", actor, name, role, "checks met; no human sign-off")
+            log(role, actor)
+        return True
     done = {}  # person -> the role they approved
     for role in roles:
         label, tries = role, 0

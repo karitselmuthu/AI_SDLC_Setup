@@ -166,7 +166,7 @@ def test_ci_runs_the_staleness_check_and_the_unversioned_allowance_never_hides_a
 def test_a_run_without_a_model_call_stops_the_gate_unscored_and_a_batch_can_be_resumed(tmp_path, monkeypatch):
     res = tmp_path / "r.jsonl"
     cases = [dict(id="a", agent="qa"), dict(id="b", agent="coder")]
-    down = lambda c, *a, **k: dict(row(c["agent"]), calls=1, usd=0.0, final_met=False, outcome="stopped: the model returned no usable document")
+    down = lambda c, *a, **k: dict(row(c["agent"]), calls=0, usd=0.0, final_met=False, outcome="stopped: the model returned no usable document")
     monkeypatch.setattr(E, "run_case", down)
     monkeypatch.setattr(E.evalgate, "write_status", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no status for an unscored run")))
     out = []

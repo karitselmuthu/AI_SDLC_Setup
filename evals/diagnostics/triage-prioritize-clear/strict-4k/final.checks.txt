@@ -1,0 +1,2 @@
+SHOP-4 is Needs detail, so it cannot be 'Next'. Use Needs detail first or Defer
+Reply with the complete updated document, same sections.

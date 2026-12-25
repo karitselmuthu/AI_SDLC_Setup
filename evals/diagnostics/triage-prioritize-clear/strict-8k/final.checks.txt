@@ -1,0 +1,2 @@
+SHOP-2: Depends on must match the register (SHOP-1)
+Reply with the complete updated document, same sections.

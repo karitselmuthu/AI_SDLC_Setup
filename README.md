@@ -296,7 +296,32 @@ by a person), a stronger model such as Sonnet for the Coder's editing, and the s
 SDLC_MODEL_QA=haiku SDLC_MODEL_REVIEW=haiku SDLC_MODEL_CODER=sonnet python3 web/app.py`. This has not been compared on quality: the tests use a fake model, so a cheaper
 model's output is judged only by the code checks and the person approving. Try one agent at a time and read the result. Other providers: every call goes through
 `core.ask`, which runs the `claude` CLI, so only models the CLI can reach (including through an Anthropic-compatible gateway) work today; the agents that read or edit files
-depend on the CLI's tools, so replacing the CLI with a plain text API would also mean replacing those. That has not been tried.
+depend on the CLI's tools, so replacing the CLI with a plain text API would also mean replacing those.
+
+#### Local Ollama through the Claude CLI
+
+The default `SDLC_MODEL_PROVIDER=claude` keeps the existing Claude CLI behavior. `SDLC_MODEL_PROVIDER=ollama` uses the same CLI, tools, agent flow, checks, and human approvals, but routes each model call to the local Ollama Anthropic-compatible endpoint. The adapter sets `ANTHROPIC_BASE_URL` and a local placeholder API key for the subprocess only. Set an installed model explicitly; a model name alone does not select Ollama.
+
+```sh
+ollama list
+SDLC_MODEL_PROVIDER=ollama SDLC_MODEL=llama3.2:3b python3 evals/run.py run --case triage-prioritize-clear
+SDLC_MODEL_PROVIDER=ollama SDLC_MODEL=llama3.2:3b python3 evals/run.py gate --model llama3.2:3b --baseline-file evals/baseline-default.json
+SDLC_MODEL_PROVIDER=ollama SDLC_MODEL=llama3.2:3b python3 -m sdlc.evalgate status
+```
+
+Set `SDLC_OLLAMA_URL` if the server is not at `http://127.0.0.1:11434`. Set `SDLC_MODEL_SUBAGENT` to an installed local model if subagents should use a different model. The usage log records `provider=ollama` and zero USD for local calls, since the Claude CLI's price estimate does not represent an Ollama charge. Token counts remain those reported by the CLI. Gate baselines and status record the provider; a Claude baseline does not validate an Ollama run. Small models may fail document checks or exhaust their context, so inspect the evaluation report before promoting a run.
+
+For an isolated 8K-context experiment with the installed 3B model, create `llama3.2-sdlc:8k` from [evals/llama3.2-sdlc-8k.Modelfile](evals/llama3.2-sdlc-8k.Modelfile). This reuses the local base model and leaves Ollama's global context setting alone:
+
+```sh
+ollama create llama3.2-sdlc:8k -f evals/llama3.2-sdlc-8k.Modelfile
+SDLC_MODEL_PROVIDER=ollama SDLC_MODEL=llama3.2-sdlc:8k python3 evals/run.py run --case triage-prioritize-clear --model llama3.2-sdlc:8k --variant context-8k
+ollama stop llama3.2-sdlc:8k
+```
+
+On an 8 GB Mac, this one-case run used 3.0 GB of GPU memory and completed in 66 seconds. It still failed the Triage checks (`final_met=false`), matching the original 4K run's 66 seconds and failed result. The full 3B evaluation remains a regression; increasing context alone did not justify running the full gate again.
+
+The focused prompt, response and check comparison is in [evals/diagnostics/triage-prioritize-clear](evals/diagnostics/triage-prioritize-clear/README.md). It documents the isolated 4K and 8K retests after removing repository auto-memory from the evaluation harness and supplying compact issue facts to the local model. Both retests still failed the Triage checks.
 
 ### Approval gates and what an approval covers
 

@@ -257,8 +257,10 @@ def draft_ticket(pid, p, by):
     if not rows:
         raise ValueError("The requirements list no R-nnn requirement, so there is nothing to build a ticket from.")
     crit = "\n".join(f"- {c[0]}: {c[1]}. Acceptance: {c[-1]}" for c in (r.strip("| ").split(" | ") for r in rows))
+    ticket_status = (f"Auto-authorized by local automation on {datetime.now(timezone.utc):%Y-%m-%d}; no human approved this ticket"
+                     if by == "auto:local" else f"Approved by {by} on {datetime.now(timezone.utc):%Y-%m-%d}")
     (pdir(pid) / "inputs/ticket.md").write_text(
-        f"# Ticket: build the first version of {p['name']}\n\nStatus: Approved by {by} on {datetime.now(timezone.utc):%Y-%m-%d} (drafted by the page from the approved Architect baseline)\n\n"
+        f"# Ticket: build the first version of {p['name']}\n\nStatus: {ticket_status} (drafted from the Architect baseline)\n\n"
         f"## Description\n{p['description']}\n\nBuild the first version in the empty repository, covering the requirements below. Requirements marked as depending on an open question "
         f"(Q-numbers) are built only as far as the baseline allows; record what you assume.\n\n## Acceptance criteria\n{crit}\n")
     return True
@@ -274,6 +276,10 @@ def settings(pid, data):
 
 
 def apply_settings(pid, data, p):
+    if "auto_approve" in data:
+        if not isinstance(data["auto_approve"], bool):
+            raise ValueError("Local automatic approval must be true or false.")
+        p["auto_approve"] = data["auto_approve"]
     if "repo" in data:
         repo = (data["repo"] or "").strip()
         if repo:
@@ -1209,6 +1215,8 @@ class Run:
         self.state, self.pending, self.log, self.rc, self.buf, self.lock = "running", None, [], None, "", None
         self.started = time.time()
         env = dict(os.environ, SDLC_WORKSPACE=str(pdir(pid)), PYTHONUNBUFFERED="1", SDLC_APPROVER_FILE=str(pdir(pid) / "approver.json"))
+        if load(pid).get("auto_approve"):
+            env["SDLC_AUTO_APPROVE"] = "local"
         self.proc = subprocess.Popen(build_cmd(agent, step, args), cwd=str(pdir(pid)), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, bufsize=0)
         threading.Thread(target=self._read, daemon=True).start()
@@ -1401,7 +1409,14 @@ class Manager:
                 return f"{name}: the next step is waiting on an earlier one or on a person. Open it to see what is needed."
             if (agent, step) in NEVER_AUTO:
                 return f"Stopped before {step}: a promotion is never started automatically. Open the Release agent, check the commands and start it yourself."
-            if why := next(x["suggest"] for x in st if x["name"] == step):
+            if agent == "coder" and p.get("auto_approve") and not p.get("ticket"):
+                try:
+                    p["ticket"] = draft_ticket(pid, p, "auto:local")
+                    save(pid, p)
+                    audit.log("auto_ticket", "auto:local", "create", "coder ticket", "from approved Architect baseline", where=pdir(pid) / "audit.jsonl")
+                except ValueError as e:
+                    return f"Coder ticket could not be generated: {e}"
+            if not p.get("auto_approve") and (why := next(x["suggest"] for x in st if x["name"] == step)):
                 return f"Paused before {name} step {step}: it may not be needed ({why}) Skip it or run it from the page."
             try:
                 self.start(pid, agent, step, auto=True)
@@ -1432,6 +1447,17 @@ class Manager:
             self.everything[run.pid] = f"Stopped: {run.agent} {run.step} {run.state}."
         if not (run.auto and run.state == "done"):
             return
+        if run.agent == "coder" and run.step == "handoff" and load(run.pid).get("auto_approve"):
+            try:
+                cb = pdir(run.pid) / "coder" / "briefs"
+                issues = handoff.issues((cb / "review-report.md").read_text(), (cb / "test-report.md").read_text(), (cb / "pull-request.md").read_text())
+                if handoff.needs_reason(issues):
+                    self.everything[run.pid] = "Stopped at Coder handoff: open or unverified items need a decision."
+                    return
+                handoff_decision(run.pid, dict(decision="approve", name="auto:local", reason=""))
+            except (OSError, ValueError) as e:
+                self.everything[run.pid] = f"Stopped at Coder handoff: {e}"
+                return
         if any(r is not run and (r.state in ("running", "awaiting") or r.state in ("failed", "stopped")) for r in self.of(run.pid)):
             return  # a parallel sibling is still running or did not finish: carry on only when all of them are done
         if isinstance(run.recheck, list):  # re-check: only the steps the person picked, in order
@@ -1448,7 +1474,7 @@ class Manager:
             with LOCK:
                 run.log.append(f"[auto] paused before {step}: a promotion is never started automatically. Start it from the page, then authorize the commands.")
             return
-        if not isinstance(run.recheck, list) and (why := next(x["suggest"] for x in steps_status(run.pid, run.agent) if x["name"] == step)):
+        if not isinstance(run.recheck, list) and not load(run.pid).get("auto_approve") and (why := next(x["suggest"] for x in steps_status(run.pid, run.agent) if x["name"] == step)):
             with LOCK:
                 run.log.append(f"[auto] paused before {step}: it may not be needed ({why}) Skip it or run it from the page.")
             if run.pid in self.everything:
@@ -1535,7 +1561,7 @@ def handoff_decision(pid, data):
     m = re.search(r"Branch `([^`]+)` \(starting commit `([0-9a-f]+)`\)", pkg)
     rec = handoff.record(cb, pkg_path, m.group(1) if m else "", m.group(2) if m else "", iss, d, name, reason)
     if d == "approve":
-        baseline.log_approval(cb, "handoff", pkg_path, handoff.REVIEWER)
+        baseline.log_approval(cb, "handoff", pkg_path, handoff.REVIEWER, name if name == "auto:local" else "")
     return rec
 
 

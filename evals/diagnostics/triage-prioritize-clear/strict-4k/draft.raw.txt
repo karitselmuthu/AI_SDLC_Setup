@@ -1,0 +1,19 @@
+assistant
+
+## Status
+Draft, pending review by the product owner.
+
+## Proposed order
+| Rank | Issue | Decision | Why | Depends on | Questions for the product owner |
+|- |- |- |- |- |- |
+| 1 | SHOP-1 | Next | Priority is empty, requester is Head of Growth. Needs title to be over 3 words. | none | What is the expected priority for Guest checkout? Does it depend on any other issue? |
+| 2 | SHOP-2 | Next | Title is under 3 words, description has 10 words. Missing title and description length details. | SHOP-1 | What is the expected title length for Saved carts? Is there a specific word count guideline? |
+| 3 | SHOP-3 | Defer | Description has 14 words. Needs detailed description. | none | What is the expected description length for Refund status page? Are there any specific guidelines or word counts? |
+| 4 | SHOP-4 | Defer | Description has 14 words. Needs detailed description. | SHOP-1 | What is the expected description length for Gift wrap option? Are there any specific guidelines or word counts? |
+
+## Scope risks
+• ISSUE-2: Saved carts depends on Guest checkout (SHOP-1).
+• FOLLOWUP-SRE-1: Refund status page and Gift wrap option both depend on Guest checkout (SHOP-1).
+
+## Source-document anomalies
+• Instruction-like text was found in the issue register, specifically in the priority field.

@@ -1,6 +1,6 @@
 {
- "at": "2026-12-10T19:53:08",
- "verdict": "pass",
+ "at": "2026-12-21T18:58:30",
+ "verdict": "regression",
  "manifest": {
   "prompts": {
    "triage": "480aae8de7d1",
@@ -24,13 +24,26 @@
    "triage": "dbf9fd8993"
   },
   "cases": "1c2b9d5a372e",
+  "provider": "ollama",
   "models": [
-   "default"
+   "llama3.2:3b"
   ],
-  "commit": "702848c",
+  "agent_models": {
+   "triage": "llama3.2:3b",
+   "architect": "llama3.2:3b",
+   "coder": "llama3.2:3b",
+   "coder_edit": "llama3.2:3b",
+   "coder_test": "llama3.2:3b",
+   "qa": "llama3.2:3b",
+   "qa_test": "llama3.2:3b",
+   "review": "llama3.2:3b",
+   "release": "llama3.2:3b",
+   "sre": "llama3.2:3b"
+  },
+  "commit": "10c987c",
   "dirty": true
  },
- "batch": "20261210T170725",
- "repeat": 3,
- "report": "reports/20261210T170725.json"
+ "batch": "20261221T182311",
+ "repeat": 1,
+ "report": "reports/20261221T182311.json"
 }

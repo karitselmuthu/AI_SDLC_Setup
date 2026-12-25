@@ -17,7 +17,7 @@ from datetime import date, datetime
 
 if __package__ in (None, ""):  # run as a script: make the repository root importable
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from sdlc import core  # noqa: E402
+from sdlc import core, providers  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EVALS = ROOT / "evals"
@@ -51,14 +51,14 @@ def git(*args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def manifest(models=(), agent_models=None):
+def manifest(models=(), agent_models=None, provider=None):
     """The versions an evaluation is about. `models` are the names the agents were run with ("default" means the account's default model)."""
     try:
         policies = {n: a["policy"] for n, a in json.loads((ROOT / "sdlc" / "tool_registry.json").read_text())["agents"].items()}
     except (OSError, ValueError, KeyError):
         policies = {}
     dirty = git("status", "--porcelain", "--", "agents", "sdlc", "docs", "evals/cases.json")
-    return dict(prompts={a: core.prompt_version(a) for a in AGENTS}, policies=policies, cases=sha(EVALS / "cases.json"), models=sorted(set(models)),
+    return dict(prompts={a: core.prompt_version(a) for a in AGENTS}, policies=policies, cases=sha(EVALS / "cases.json"), provider=provider or providers.name(), models=sorted(set(models)),
                 agent_models=dict(agent_models or {}), commit=git("rev-parse", "--short", "HEAD"), dirty=bool(dirty))
 
 
@@ -67,6 +67,8 @@ def differences(saved, now, check_models=True):
     if not saved:
         return ["the baseline has no manifest (it was saved before versions were recorded): run the gate again with --save-baseline"]
     out = []
+    if saved.get("provider", "claude") != now.get("provider", "claude"):
+        out.append(f"provider changed ({saved.get('provider', 'claude')} -> {now.get('provider', 'claude')})")
     for a, v in now["prompts"].items():
         if saved.get("prompts", {}).get(a) != v:
             out.append(f"{a} prompt changed ({saved.get('prompts', {}).get(a, 'not recorded')} -> {v})")
