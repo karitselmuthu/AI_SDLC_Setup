@@ -1067,6 +1067,15 @@ def approved_scope(pid):
     return [str(f), str(note)]
 
 
+def scope_risk(pid):
+    """The delivery risk recorded with the approved Work Intake scope, or "" before the scope is approved (the agents then assume medium)."""
+    done = next((x["status"] == "approved" for x in steps_status(pid, "triage") if x["name"] == "scope"), False)
+    try:
+        return json.loads((pdir(pid) / "triage" / "briefs" / "approved-scope.json").read_text()).get("risk", "") if done else ""
+    except (OSError, ValueError):
+        return ""
+
+
 def baseline_approval(pid):
     """What the approvals ledger says about the Architect's solution baseline, written as a note the next agents can read. The baseline file's own status line says Draft (a model
     never writes Approved), so an agent that only reads files cannot see that three reviewers approved it. Empty until the handoff step is approved."""
@@ -1224,6 +1233,8 @@ class Run:
             env["SDLC_AUTO_APPROVE"] = "local"
         if load(pid).get("approval_policy"):
             env["SDLC_APPROVAL_POLICY"] = str(APPROVAL_POLICY)
+        if risk := scope_risk(pid):
+            env["SDLC_RISK"] = risk
         self.proc = subprocess.Popen(build_cmd(agent, step, args), cwd=str(pdir(pid)), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, bufsize=0)
         threading.Thread(target=self._read, daemon=True).start()

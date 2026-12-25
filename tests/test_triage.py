@@ -189,7 +189,8 @@ def test_scope_hands_on_only_ready_start_now_issues_with_their_full_detail(tr):
     assert t.index("## In scope: start now") < t.index("SHOP-1: Add guest checkout") < t.index("## Queued: next") < t.index("SHOP-2") < t.index("## Not in scope yet")
     assert "Guest can pay with a card" in t and "Head of Growth" in t and "SHOP-3: Needs detail first" in t and "SHOP-4: Defer" in t
     assert "### SHOP-2" not in t and "### SHOP-3" not in t
-    assert json.loads(text(tr, "approved-scope.json")) == dict(start_now=["SHOP-1"], next=["SHOP-2"], not_in_scope=["SHOP-3", "SHOP-4"])
+    assert json.loads(text(tr, "approved-scope.json")) == dict(start_now=["SHOP-1"], next=["SHOP-2"], not_in_scope=["SHOP-3", "SHOP-4"], risk="high", risks={"SHOP-1": "high"})
+    assert "## Delivery risk\n**High**" in t and "- SHOP-1: high (mentions" in t
 
 
 def test_scope_refuses_when_an_issue_is_no_longer_ready(tr):

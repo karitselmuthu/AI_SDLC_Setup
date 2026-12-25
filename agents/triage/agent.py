@@ -43,10 +43,14 @@ DECISIONS = ("start now", "next", "defer", "needs detail first")
 FIELDS = {"id": "id", "key": "id", "issue": "id", "title": "title", "summary": "title", "name": "title", "description": "description", "body": "description", "details": "description",
           "acceptance": "acceptance", "acceptance criteria": "acceptance", "ac": "acceptance", "scope": "scope", "out of scope": "scope", "dependencies": "dependencies",
           "depends on": "dependencies", "blocked by": "dependencies", "requester": "requester", "reporter": "requester", "owner": "requester", "stakeholder": "requester",
-          "priority": "priority"}
+          "priority": "priority", "risk": "risk"}
 VAGUE = re.compile(r"(?i)\b(fast|quick(ly)?|user[- ]friendly|easy|intuitive|robust|scalable|seamless|etc|and so on|as appropriate|good|better|nice|modern)\b")
 OPEN_Q = re.compile(r"(?i)\b(tbd|to be decided|to be defined|unclear|\?\s*$)|\btbc\b")
 NONE = re.compile(r"(?i)^\W*(none|no dependencies|n/?a|-+)\W*$")
+RISKS = ("low", "medium", "high")
+RISK_HIGH = re.compile(r"(?i)\b(auth\w*|log ?in|sign[- ]?in|passwords?|permissions?|roles?|access control|security|encrypt\w*|tokens?|secrets?|credentials?|payments?|billing|invoices?|pci"
+                       r"|personal data|pii|gdpr|privacy|migrat\w*|schema|data loss|production|infrastructure|compliance)\b")
+RISK_LOW = re.compile(r"(?i)\b(docs?|documentation|readme|typos?|spelling|wording|translations?|colou?rs?|css)\b")
 
 
 # ---- step 1: import ---------------------------------------------------------------------------------------------------------------
@@ -62,7 +66,7 @@ def norm_issue(rec, source, origin="input"):
     deps = d.get("dependencies", [])
     deps = [] if isinstance(deps, str) and NONE.match(deps) else re.split(r"[,;\s]+", deps) if isinstance(deps, str) else deps
     return dict(id=d.get("id", ""), title=d.get("title", ""), description=d.get("description", ""), acceptance=[re.sub(r"^\s*(?:[-*\d.)]+\s*)", "", x).strip() for x in ac if x.strip()],
-                scope=d.get("scope", ""), dependencies=[x.strip() for x in deps if x.strip()], requester=d.get("requester", ""), priority=d.get("priority", ""), source=source, origin=origin,
+                scope=d.get("scope", ""), dependencies=[x.strip() for x in deps if x.strip()], requester=d.get("requester", ""), priority=d.get("priority", ""), risk=d.get("risk", ""), source=source, origin=origin,
                 has_dependencies_field="dependencies" in d)
 
 
@@ -179,21 +183,40 @@ def readiness(i):
     return score, status, checks, notes
 
 
+def risk(i):
+    """(tier, reason). Fixed rules on the issue's own words, like readiness: high-risk words win, then low-risk words, else medium. An issue may state a higher
+    risk in a 'risk' field, never a lower one. The delivery's tier decides how many later steps need a person (sdlc/core.py: approval tiers)."""
+    text = " ".join([i["title"], i["description"], i["scope"], *i["acceptance"]])
+    if m := RISK_HIGH.search(text):
+        tier, why = "high", f"mentions '{m.group(0)}'"
+    elif m := RISK_LOW.search(text):
+        tier, why = "low", f"mentions '{m.group(0)}'"
+    else:
+        tier, why = "medium", "no high- or low-risk words"
+    stated = str(i.get("risk", "")).strip().lower()
+    if stated in RISKS and RISKS.index(stated) > RISKS.index(tier):
+        tier, why = stated, f"stated as {stated}"
+    return tier, why
+
+
 def run_readiness():
     briefs = HERE / "briefs"
     baseline.require("readiness", briefs, STEPS)
     issues = load_issues(briefs)
     res = {i["id"]: readiness(i) for i in issues}
     bad = [d for d in dict.fromkeys(d for i in issues for d in i["dependencies"]) if d not in res]
-    table = "\n".join(f"| {i['id']} | {clean(i['title'])[:60]} | {res[i['id']][0]} | {res[i['id']][1]} | {'; '.join(res[i['id']][3]) or 'nothing missing'} |" for i in issues) or "| - | - | - | - | - |"
+    table = "\n".join(f"| {i['id']} | {clean(i['title'])[:60]} | {res[i['id']][0]} | {res[i['id']][1]} | {'; '.join(res[i['id']][3]) or 'nothing missing'} | {'{} ({})'.format(*risk(i))} |" for i in issues) or "| - | - | - | - | - | - |"
     unknown = [f"- {i['id']} depends on {d}, which is not in the register" for i in issues for d in i["dependencies"] if d in bad]
     cnt = {s: sum(r[1] == s for r in res.values()) for s in ("Ready", "Needs detail", "Not ready")}
     body = ("# Issue readiness\n\n## Status\nDraft, pending review by the product owner. Scores come from fixed rules, not a model.\n\n"
             f"## Summary\n{len(issues)} issue(s): {cnt['Ready']} Ready, {cnt['Needs detail']} Needs detail, {cnt['Not ready']} Not ready.\n\n"
-            f"## Readiness\n| Issue | Title | Score | Readiness | Missing |\n|---|---|---|---|---|\n{table}\n\n"
+            f"## Readiness\n| Issue | Title | Score | Readiness | Missing | Risk |\n|---|---|---|---|---|---|\n{table}\n\n"
             "## Dependencies not in the register\n" + ("\n".join(unknown) or "None.")
             + "\n\n## Rules\nScore out of 100: description 25, testable acceptance criteria 30, title 10, scope 10, dependencies 10, requester 10, no open questions 5. Ready needs 80 or more with a description and testable criteria; "
-            "criteria with vague words (fast, easy, user-friendly, robust, ...) do not count. An issue from an SRE follow-up has no acceptance criteria until someone writes them.\n")
+            "criteria with vague words (fast, easy, user-friendly, robust, ...) do not count. An issue from an SRE follow-up has no acceptance criteria until someone writes them.\n"
+            "Risk: high when the issue mentions security, sign-in, permissions, secrets, payments, personal data, migrations, schema, production or infrastructure; low when it "
+            "mentions only documentation, wording, translation or styling; medium otherwise. A 'risk' field on the issue can raise the tier, never lower it. The risk of the "
+            "work started now decides how many later steps need a person.\n")
     C.finish("readiness", briefs, body, STEPS)
 
 
@@ -317,11 +340,17 @@ def run_scope():
     detail = "\n\n".join(f"### {i}: {issues[i]['title']}\n- Source: {issues[i]['source']} ({issues[i]['origin']})\n- Requester: {issues[i]['requester'] or 'not stated'}\n- Stated priority: {issues[i]['priority'] or 'not stated'}\n"
                          f"- Description: {issues[i]['description']}\n- Acceptance criteria:\n" + "\n".join(f"  - {a}" for a in issues[i]["acceptance"])
                          + f"\n- Scope: {issues[i]['scope'] or 'not stated'}\n- Dependencies: {', '.join(issues[i]['dependencies']) or 'none'}" for i, _ in now_)
+    risks = {i: risk(issues[i]) for i, _ in now_}
+    level = max((t for t, _ in risks.values()), key=RISKS.index, default="medium")  # nothing to start: no delivery yet, so the safe middle
     body = ("# Approved scope\n\n## Status\nDraft, pending the product owner's approval. Approval of this file is the scope decision; it is what the Architect and the Coder start from.\n\n"
+            f"## Delivery risk\n**{level.capitalize()}**: the highest risk of the issues started now. It decides how many later steps need a person: high, every step; "
+            "medium, automatic steps are sampled; low, the approval policy as written. Approving this scope confirms it.\n"
+            + ("\n".join(f"- {i}: {t} ({why})" for i, (t, why) in risks.items()) or "- No issue is started now.") + "\n\n"
             f"## In scope: start now\n" + ("\n".join(f"- {i}: {issues[i]['title']}" for i, _ in now_) or "None.") + "\n\n## Queued: next\n" + ("\n".join(f"- {i}: {issues[i]['title']}" for i, _ in nxt) or "None.")
             + "\n\n## Not in scope yet\n" + ("\n".join(f"- {i}: {r[2].strip()}. {r[5].strip()}" for i, r in out) or "None.") + "\n\n## Issue details for design\n" + (detail or "None.")
             + f"\n\n## Integrity\nissues.json sha256: `{sha(list(issues.values()))}`. Every in-scope issue was Ready by the readiness rules when this file was written.\n")
-    (briefs / "approved-scope.json").write_text(json.dumps(dict(start_now=[i for i, _ in now_], next=[i for i, _ in nxt], not_in_scope=[i for i, _ in out]), indent=1))
+    (briefs / "approved-scope.json").write_text(json.dumps(dict(start_now=[i for i, _ in now_], next=[i for i, _ in nxt], not_in_scope=[i for i, _ in out],
+                                                                risk=level, risks={i: t for i, (t, _) in risks.items()}), indent=1))
     C.finish("scope", briefs, body, STEPS)
 
 
