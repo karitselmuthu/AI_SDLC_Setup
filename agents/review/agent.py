@@ -61,6 +61,8 @@ EXPIRY_WARN_DAYS = 3  # a waiver this close to its end is shown as expiring, so 
 PREFIX = {"correctness": "C", "interfaces": "I", "security": "S", "reliability": "R", "accessibility": "A", "cost": "K"}
 DIMENSIONS = ["correctness", "interfaces", "security", "reliability", "accessibility", "cost"]
 NEEDS_TICKET, NEEDS_REPO = {"context"}, set(STEPS) - {"report", "disposition"}
+DIFF_LIMIT = 400_000  # characters of the change kept for review; the rest is cut and the cut is recorded
+SCAN_CHANGED_FILES = 40  # changed files scanned for instruction-like text
 # Critical: likely severe impact (broad unauthorized access, secret exposure, destructive data loss). High: significant security, privacy, correctness or
 # availability risk to important behaviour. Medium: meaningful defect with limited scope or a workaround. Low: localized, minor. Informational: a question or
 # improvement, not a confirmed defect.
@@ -245,7 +247,7 @@ def run_step(name, files, repo=None, base=None):
         diff = change_diff(repo, base)
         if not diff:
             sys.exit("context: there is no change to review (no uncommitted work, and no --base given or the diff against it is empty).")
-        (briefs / "change.diff").write_text(diff[:400_000] + ("\n[diff truncated at 400,000 characters]" if len(diff) > 400_000 else ""))
+        (briefs / "change.diff").write_text(diff[:DIFF_LIMIT] + (f"\n[diff truncated at {DIFF_LIMIT:,} characters]" if len(diff) > DIFF_LIMIT else ""))
         (briefs / "inputs.json").write_text(json.dumps(dict(repo=str(repo), acs=Q.ac_ids(docs[0].read_text()), extra_docs=[d.name for d in docs[1:]], files=len(changed_files(diff)),
                                                           truncated="[diff truncated" in diff[-60:])))
         (briefs / "review-areas.md").write_text(adapters.render(adapters.detect(repo, changed_files(diff), diff)))
@@ -263,7 +265,7 @@ def run_step(name, files, repo=None, base=None):
     if docs:
         extra += ("\nTicket (read first): " if name in NEEDS_TICKET else "\nOther documents: ") + ", ".join(map(str, docs))
     guidance = [p for pat in ("README*", "CLAUDE.md", "CONTRIBUTING*") for p in repo.glob(pat)]
-    touched = [repo / f for f in changed_files(diff)[:40] if (repo / f).is_file()]  # the change itself can carry planted instructions
+    touched = [repo / f for f in changed_files(diff)[:SCAN_CHANGED_FILES] if (repo / f).is_file()]  # the change itself can carry planted instructions
     if flags := flagged([*docs, *guidance, *touched]):
         extra += FLAGGED_NOTE + "\n".join(flags)
     if name == "verify":

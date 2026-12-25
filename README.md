@@ -340,8 +340,7 @@ The one-page project overview is the source file [docs/overview.html](docs/overv
 
 ### Token and cost measurement
 
-Every model call is logged to `usage.jsonl` (in `SDLC_WORKSPACE`, git-ignored) with the CLI's real token counts and cost. `python3 -m sdlc.tokens [WORKSPACE]`
-prints one row per agent step. Calls use `--disable-slash-commands --strict-mcp-config --setting-sources ""`: without them every call loaded the user's
+Every model call is logged to `usage.jsonl` (in `SDLC_WORKSPACE`, git-ignored) with the CLI's real token counts and cost; the web page's usage card shows it per agent and step. Calls use `--disable-slash-commands --strict-mcp-config --setting-sources ""`: without them every call loaded the user's
 skills, plugins and MCP tools (about 65,000 input tokens for one word); with them about 6,000. Agent tool limits and deny rules are still passed explicitly.
 Each row also names the `model` that answered and a 12-character `prompt` hash of the agent's role text, so a document can be traced to the model and prompt that
 produced it (the approvals ledger itself does not carry them; match by step and time). A project can have a spend limit, see [Web page](#web-page).
@@ -808,7 +807,7 @@ agents/           the seven agents, one folder each (agent.py is the command lin
 sdlc/             the shared code every agent and the page use (a Python package: `from sdlc import core`)
   core.py           the model runner: roles, tool limits, sessions, budgets, retries, repair, run record, approval prompt, subagents
   audit.py          the hash-chained audit log        chain.py   code fingerprint and staleness      gates.py   writes docs/GATES.md
-  skipplan.py       rules that suggest steps a project may not need      tokens.py   token and cost report from usage.jsonl
+  skipplan.py       rules that suggest steps a project may not need
   portfolio.py      the portfolio scan and container test runner         subagents.py   structured subagent results
   tool_registry.py + tool_registry.json    what every agent's model call may do, with a drift test
 web/              the page: app.py (server), index.html (the one page), users.py (sign-in, roles, delegation), notify.py (email), metrics.py (metrics and alerts)

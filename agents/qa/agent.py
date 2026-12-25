@@ -62,6 +62,7 @@ STEPS = {
 NEEDS_TICKET = {"scope"}
 OPTIONAL = {"usecases"}
 NEEDS_REPO = {"usecases", "automate", "execute", "explore", "nonfunctional", "defects"}
+SCAN_TEST_FILES = 60  # test files and fixtures scanned for instruction-like text
 SEVERITIES = ("Critical", "High", "Medium", "Low")
 DIMENSIONS = ("Performance", "Accessibility", "Security", "Reliability", "Compatibility", "Data integrity")
 KINDS = ("positive", "negative", "boundary", "state", "role", "failure")
@@ -347,7 +348,7 @@ def run_step(name, files, repo=None):
         extra += ("\nTicket (read first): " if name in NEEDS_TICKET else "\nOther documents: ") + ", ".join(map(str, docs))
     extra += f"\nRepository to read: {repo}" if repo else ""
     guidance = ([p for pat in ("README*", "CLAUDE.md", "CONTRIBUTING*") for p in repo.glob(pat)]
-                + [p for p in sorted(repo.glob("tests/**/*"))[:60] if p.is_file()]) if repo else []  # fixtures and test data are inputs too
+                + [p for p in sorted(repo.glob("tests/**/*"))[:SCAN_TEST_FILES] if p.is_file()]) if repo else []  # fixtures and test data are inputs too
     if flags := flagged([*docs, *guidance]):
         extra += FLAGGED_NOTE + "\n".join(flags)
     if name == "explore" and repo:
