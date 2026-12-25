@@ -34,7 +34,7 @@ sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdl
 
 from sdlc import audit  # noqa: E402
 from sdlc import core  # noqa: E402
-from sdlc.core import approve, ask, flagged, false_approval  # noqa: E402
+from sdlc.core import approve, ask, flagged, false_approval, section  # noqa: E402
 from agents.architect import baseline  # noqa: E402
 from agents.coder import adapters, diffscan, handoff, stack  # noqa: E402  (the generic approval ledger: log_approval and problems)
 
@@ -91,11 +91,6 @@ def need_document(name, reply, *headings):
         sys.exit(f"{name}: the model returned no usable document (an error, a usage limit or an empty reply), so nothing was written. "
                  f"Start of the reply: {(reply or '').strip()[:200]!r}")
     return reply
-
-
-def section(text, title):
-    m = re.search(rf"(?ms)^## {re.escape(title)}[^\n]*\n(.*?)(?=^## |\Z)", text)
-    return m.group(1) if m else ""
 
 
 def _ids(prefix, text):
@@ -556,9 +551,7 @@ def work_context(name, repo):
     if not repo:
         sys.exit(f"{name}: pass --repo PATH, the repository whose change is being handed off.")
     briefs = HERE / "briefs"
-    bad = baseline.problems(briefs, {s: v for s, v in STEPS.items() if v[1] in prior})
-    if bad:
-        sys.exit(f"Cannot {name} yet. Fix these first:\n  " + "\n  ".join(bad))
+    baseline.require(name, briefs, STEPS)
     repo = pathlib.Path(repo).resolve()
     if not repo.is_dir() or git(repo, "rev-parse", "--is-inside-work-tree")[1] != "true":
         sys.exit(f"{name}: {repo} is not a git repository.")
@@ -681,10 +674,7 @@ def run_step(name, files, repo=None):
     if name in NEEDS_REPO and not repo:
         sys.exit(f"{name}: pass --repo PATH, the repository to inspect.")
     briefs = HERE / "briefs"
-    if prior:  # a step builds only on earlier output that is approved, unedited and not stale
-        bad = baseline.problems(briefs, {s: v for s, v in STEPS.items() if v[1] in prior})
-        if bad:
-            sys.exit(f"Cannot {name} yet. Fix these first:\n  " + "\n  ".join(bad))
+    baseline.require(name, briefs, STEPS)  # a step builds only on earlier output that is approved, unedited and not stale
     for earlier in ("implementation-plan.md",):
         if earlier in prior and (briefs / earlier).exists() and readiness((briefs / earlier).read_text()) == "blocked":
             sys.exit(f"Cannot {name}: {earlier} says Readiness: Blocked. Answer its open questions or record the assumptions, then re-run understand.")
@@ -752,9 +742,7 @@ def run_implement(repo):
     if not repo:
         sys.exit(f"{name}: pass --repo PATH, the repository to change.")
     briefs = HERE / "briefs"
-    bad = baseline.problems(briefs, {s: v for s, v in STEPS.items() if v[1] in prior})
-    if bad:
-        sys.exit(f"Cannot {name} yet. Fix these first:\n  " + "\n  ".join(bad))
+    baseline.require(name, briefs, STEPS)
     repo = pathlib.Path(repo).resolve()
     if not repo.is_dir():
         sys.exit(f"repository not found: {repo}")
@@ -830,9 +818,7 @@ def run_tests(repo, checks=None):
     if not repo:
         sys.exit(f"{name}: pass --repo PATH, the repository whose change is being tested.")
     briefs = HERE / "briefs"
-    bad = baseline.problems(briefs, {s: v for s, v in STEPS.items() if v[1] in prior})
-    if bad:
-        sys.exit(f"Cannot {name} yet. Fix these first:\n  " + "\n  ".join(bad))
+    baseline.require(name, briefs, STEPS)
     repo = pathlib.Path(repo).resolve()
     if not repo.is_dir() or git(repo, "rev-parse", "--is-inside-work-tree")[1] != "true":
         sys.exit(f"{name}: {repo} is not a git repository.")

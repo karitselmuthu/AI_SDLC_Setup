@@ -19,7 +19,7 @@ PROMPTS = CODE.parent.parent / "docs" / "architect"  # the prompt template for e
 sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script  # so `import core` works when run as a script
 
 from sdlc import core  # noqa: E402
-from sdlc.core import approve, ask, flagged, false_approval  # noqa: E402,F401  (shared safety checks live in core)
+from sdlc.core import approve, ask, flagged, false_approval, section  # noqa: E402,F401  (shared safety checks live in core)
 from agents.architect import baseline  # noqa: E402
 
 core.AGENTS["architect"] = dict(
@@ -116,12 +116,6 @@ unindexed = must_cover("requirements.md", r"R-\d{3}", "traceability index")  # h
 unfollowed = must_cover("opportunity-record.md", r"\bF\d+\b", "client commitments and follow-ups table")  # every follow-up
 
 unresolved = must_cover("requirements.md", r"\bX\d+\b", "key design decisions table (one row per conflict)")  # design
-
-def section(text, title):
-    """The body of the `## title` section of a markdown document ('' when absent)."""
-    m = re.search(rf"^## {re.escape(title)}[^\n]*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
-    return m.group(1) if m else ""
-
 
 def infra_gaps(briefs, text):
     """design: the Infrastructure view must exist, have a Mermaid diagram, list every component (K id) and show every resource (N id) in the diagram."""

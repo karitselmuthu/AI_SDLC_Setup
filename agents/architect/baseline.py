@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import shutil
+import sys
 from datetime import datetime, timezone
 
 from sdlc import audit, core
@@ -82,6 +83,12 @@ def problems(briefs, steps):
             out += [f"{file}: stale, {p} was re-approved after it (re-run `{step}`)"
                     for p in prior if p in ap and ap[p]["n"] > ap[file]["n"]]
     return out
+
+
+def require(name, briefs, steps):
+    """Stop unless every earlier output step `name` builds on is approved, unedited and not stale. steps: the agent's STEPS."""
+    if bad := problems(briefs, {s: v for s, v in steps.items() if v[1] in steps[name][3]}):
+        sys.exit(f"Cannot {name} yet. Fix these first:\n  " + "\n  ".join(bad))
 
 
 def next_version(base):
