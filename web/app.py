@@ -13,6 +13,7 @@ so another web page in your browser cannot approve anything. Nothing here is a l
 can approve. Documents are served only from a fixed list of file names inside the project.
 """
 import base64
+import hashlib
 import hmac
 import json
 import os
@@ -315,6 +316,8 @@ def apply_settings(pid, data, p):
         if len(by) < 2:
             raise ValueError("Give your name: you are approving this ticket.")
         p["ticket"] = draft_ticket(pid, p, by) or p["ticket"]
+    if data.get("ticket_from_scope"):
+        use_scope_ticket(pid, p, str(data["ticket_from_scope"]))
     if "ticket_text" in data:
         text = (data["ticket_text"] or "").strip()
         if text:
@@ -1067,13 +1070,46 @@ def approved_scope(pid):
     return [str(f), str(note)]
 
 
-def scope_risk(pid):
-    """The delivery risk recorded with the approved Work Intake scope, or "" before the scope is approved (the agents then assume medium)."""
+def scope_data(pid):
+    """approved-scope.json once the Work Intake scope is approved (and unedited since), else {}."""
     done = next((x["status"] == "approved" for x in steps_status(pid, "triage") if x["name"] == "scope"), False)
     try:
-        return json.loads((pdir(pid) / "triage" / "briefs" / "approved-scope.json").read_text()).get("risk", "") if done else ""
+        return json.loads((pdir(pid) / "triage" / "briefs" / "approved-scope.json").read_text()) if done else {}
     except (OSError, ValueError):
-        return ""
+        return {}
+
+
+def scope_risk(pid):
+    """The delivery risk recorded with the approved Work Intake scope, or "" before the scope is approved (the agents then assume medium)."""
+    return scope_data(pid).get("risk", "")
+
+
+def scope_tickets(pid):
+    """The Coder tickets of the approved scope. A ticket is current only if its file still has the hash recorded for it and that hash is in approved-scope.md,
+    the file the product owner's approval pins (approved-scope.json alone is not trusted)."""
+    briefs = pdir(pid) / "triage" / "briefs"
+    data = scope_data(pid)
+    approved = (briefs / "approved-scope.md").read_text() if data else ""
+    out = []
+    for t in data.get("tickets", []):
+        f = briefs / t.get("file", "")
+        ok = f.is_file() and hashlib.sha256(f.read_text().encode()).hexdigest() == t.get("sha256") and f"`{t['sha256'][:16]}`" in approved
+        out.append(dict(id=t["id"], issue=t["issue"], part=t["part"], parts=t["parts"], depends_on=t["depends_on"], criteria=t["criteria"], current=ok))
+    return out
+
+
+def use_scope_ticket(pid, p, tid):
+    """Make one ticket of the approved scope the Coder's ticket (inputs/ticket.md)."""
+    t = next((x for x in scope_tickets(pid) if x["id"] == tid), None)
+    if not t:
+        raise ValueError(f"{tid} is not a ticket of the approved Work Intake scope.")
+    if not t["current"]:
+        raise ValueError(f"{tid} was changed after the scope was approved. Run the Work Intake scope step again and approve it.")
+    text = (pdir(pid) / "triage" / "briefs" / "tickets" / f"{tid}.md").read_text()
+    (pdir(pid) / "inputs").mkdir(exist_ok=True)
+    (pdir(pid) / "inputs" / "ticket.md").write_text(text)
+    audit.log("ticket", "page", "use", tid, "from the approved Work Intake scope", where=pdir(pid) / "audit.jsonl")
+    p["ticket"], p["ticket_id"] = True, tid
 
 
 def baseline_approval(pid):
@@ -1533,7 +1569,7 @@ def project_view(pid):
         dec = [json.loads(x) for x in (cb / "handoff-decisions.log").read_text().splitlines()] if (cb / "handoff-decisions.log").exists() else []
         hand = dict(ready=iss is not None, counts=handoff.counts_line(iss) if iss else "", needs_reason=handoff.needs_reason(iss) if iss else [],
                     decisions=dec[-3:])
-    return dict(project=p, tracks=tracks, run=r, parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), run_cost=run_cost(pid), records=run_records(pid), timing=timing(pid), pipeline=pipeline(p), inputs=inputs_for(p, p.get("run_agents"), tracks), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
+    return dict(project=p, tracks=tracks, run=r, scope_tickets=scope_tickets(pid), parallel=[q["step"] for q in live], handoff=hand, incidents=sre_incidents(pid), run_cost=run_cost(pid), records=run_records(pid), timing=timing(pid), pipeline=pipeline(p), inputs=inputs_for(p, p.get("run_agents"), tracks), usage=usage(pid), budget=budget_state(pid, p), everything=MANAGER.everything.get(pid), routed=routed_findings(pid), dispositions=saved_dispositions(pid), waivers=review_agent.waiver_status(pdir(pid) / 'review' / 'briefs'))
 
 
 def incident_action(pid, data):

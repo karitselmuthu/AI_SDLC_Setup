@@ -13,9 +13,10 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import sys
 
-CODE = pathlib.Path(__file__).resolve().parent
+CODE =pathlib.Path(__file__).resolve().parent
 HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "triage" if os.environ.get("SDLC_WORKSPACE") else CODE
 PROMPTS = CODE.parent.parent / "docs" / "triage"
 sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script
@@ -48,6 +49,7 @@ VAGUE = re.compile(r"(?i)\b(fast|quick(ly)?|user[- ]friendly|easy|intuitive|robu
 OPEN_Q = re.compile(r"(?i)\b(tbd|to be decided|to be defined|unclear|\?\s*$)|\btbc\b")
 NONE = re.compile(r"(?i)^\W*(none|no dependencies|n/?a|-+)\W*$")
 RISKS = ("low", "medium", "high")
+MAX_AC_PER_TICKET = 4  # an in-scope issue with more acceptance criteria than this is split into balanced Coder tickets
 RISK_HIGH = re.compile(r"(?i)\b(auth\w*|log ?in|sign[- ]?in|passwords?|permissions?|roles?|access control|security|encrypt\w*|tokens?|secrets?|credentials?|payments?|billing|invoices?|pci"
                        r"|personal data|pii|gdpr|privacy|migrat\w*|schema|data loss|production|infrastructure|compliance)\b")
 RISK_LOW = re.compile(r"(?i)\b(docs?|documentation|readme|typos?|spelling|wording|translations?|colou?rs?|css)\b")
@@ -325,6 +327,32 @@ def run_prioritize():
 
 # ---- step 4: the approved scope ---------------------------------------------------------------------------------------------------
 
+def slices(i, rk):
+    """The Coder tickets for one in-scope issue: one ticket, or balanced parts of at most MAX_AC_PER_TICKET acceptance criteria each, done in order.
+    Fixed rules, no model: every criterion lands in exactly one ticket, and each part depends on the one before it."""
+    ac = i["acceptance"]
+    n = max(1, -(-len(ac) // MAX_AC_PER_TICKET))
+    size, extra = divmod(len(ac), n)
+    chunks, at = [], 0
+    for k in range(n):
+        chunks.append(ac[at:at + size + (k < extra)])
+        at += size + (k < extra)
+    out = []
+    for k, crit in enumerate(chunks, 1):
+        tid = i["id"] if n == 1 else f"{i['id']}.{k}"
+        deps = list(i["dependencies"]) + ([f"{i['id']}.{k - 1}"] if k > 1 else [])
+        others = [a for c in chunks if c is not crit for a in c]
+        text = (f"# {tid}: {i['title']}" + (f" (part {k} of {n})" if n > 1 else "") + "\n\n"
+                "Status: a ticket of the Work Intake scope. The product owner's approval of approved-scope.md, which lists this file's sha256, is its approval.\n\n"
+                f"## Description\n{i['description'] or 'Not stated.'}\n"
+                + (f"\nThis is part {k} of {n} of {i['id']}, split so each change stays small. Do the parts in order.\n" if n > 1 else "")
+                + "\n## Acceptance criteria\n" + "\n".join(f"{x}. {a}" for x, a in enumerate(crit, 1))
+                + "\n\n## Out of scope\n" + ("\n".join(f"- {s}" for s in ([i["scope"]] if i["scope"] else []) + [f"A criterion of another part: {a}" for a in others]) or "Not stated.")
+                + f"\n\n## Dependencies\n{', '.join(deps) or 'None'}\n\n## Risk\n{rk[0]} ({rk[1]})\n\n## Source\n{i['id']} in {i['source']}, requested by {i['requester'] or 'not stated'}.\n")
+        out.append(dict(id=tid, issue=i["id"], part=k, parts=n, depends_on=deps, criteria=len(crit), text=text))
+    return out
+
+
 def run_scope():
     briefs = HERE / "briefs"
     baseline.require("scope", briefs, STEPS)
@@ -342,15 +370,26 @@ def run_scope():
                          + f"\n- Scope: {issues[i]['scope'] or 'not stated'}\n- Dependencies: {', '.join(issues[i]['dependencies']) or 'none'}" for i, _ in now_)
     risks = {i: risk(issues[i]) for i, _ in now_}
     level = max((t for t, _ in risks.values()), key=RISKS.index, default="medium")  # nothing to start: no delivery yet, so the safe middle
+    tickets, tdir = [t for i, _ in now_ for t in slices(issues[i], risks[i])], briefs / "tickets"
+    shutil.rmtree(tdir, ignore_errors=True)  # written only by this step, from the issues: a re-run replaces them all
+    tdir.mkdir(parents=True)
+    for t in tickets:
+        (tdir / f"{t['id']}.md").write_text(t["text"])
+        t["sha256"] = hashlib.sha256(t.pop("text").encode()).hexdigest()
+    ticket_table = "\n".join(f"| {t['id']} | {t['issue']} | {t['criteria']} | {', '.join(t['depends_on']) or 'none'} | `{t['sha256'][:16]}` |" for t in tickets)
     body = ("# Approved scope\n\n## Status\nDraft, pending the product owner's approval. Approval of this file is the scope decision; it is what the Architect and the Coder start from.\n\n"
             f"## Delivery risk\n**{level.capitalize()}**: the highest risk of the issues started now. It decides how many later steps need a person: high, every step; "
             "medium, automatic steps are sampled; low, the approval policy as written. Approving this scope confirms it.\n"
             + ("\n".join(f"- {i}: {t} ({why})" for i, (t, why) in risks.items()) or "- No issue is started now.") + "\n\n"
             f"## In scope: start now\n" + ("\n".join(f"- {i}: {issues[i]['title']}" for i, _ in now_) or "None.") + "\n\n## Queued: next\n" + ("\n".join(f"- {i}: {issues[i]['title']}" for i, _ in nxt) or "None.")
             + "\n\n## Not in scope yet\n" + ("\n".join(f"- {i}: {r[2].strip()}. {r[5].strip()}" for i, r in out) or "None.") + "\n\n## Issue details for design\n" + (detail or "None.")
+            + f"\n\n## Tickets for the Coder\nOne file per ticket in tickets/. An issue with more than {MAX_AC_PER_TICKET} acceptance criteria is split into balanced parts, "
+            "done in order; every criterion is in exactly one ticket. Approving this scope approves these exact files (the hashes below).\n"
+            + (f"| Ticket | Issue | Criteria | Depends on | sha256 |\n|---|---|---|---|---|\n{ticket_table}" if tickets else "None.")
             + f"\n\n## Integrity\nissues.json sha256: `{sha(list(issues.values()))}`. Every in-scope issue was Ready by the readiness rules when this file was written.\n")
     (briefs / "approved-scope.json").write_text(json.dumps(dict(start_now=[i for i, _ in now_], next=[i for i, _ in nxt], not_in_scope=[i for i, _ in out],
-                                                                risk=level, risks={i: t for i, (t, _) in risks.items()}), indent=1))
+                                                                risk=level, risks={i: t for i, (t, _) in risks.items()},
+                                                                tickets=[dict(t, file=f"tickets/{t['id']}.md") for t in tickets]), indent=1))
     C.finish("scope", briefs, body, STEPS)
 
 

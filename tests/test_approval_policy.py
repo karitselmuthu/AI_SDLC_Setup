@@ -184,3 +184,44 @@ def test_the_page_passes_the_approved_scope_risk_to_runs(tmp_path, monkeypatch):
     assert app.scope_risk(pid) == ""  # the scope is not approved yet
     status.append(dict(name="scope", status="approved"))
     assert app.scope_risk(pid) == "high"
+
+
+# ---- ticket slicing (Work Intake scope) --------------------------------------------------------------------------------------------------------------------------
+
+def test_a_large_issue_is_split_into_balanced_ordered_tickets_with_every_criterion_once():
+    from agents.triage import agent as T
+    small = issue(id="I1", acceptance=["a1", "a2", "a3"], dependencies=["I0"], source="x.md", requester="Ann")
+    assert [(t["id"], t["criteria"], t["depends_on"]) for t in T.slices(small, ("low", "r"))] == [("I1", 3, ["I0"])]
+    big = dict(small, acceptance=[f"criterion {n}" for n in range(1, 10)])  # 9 criteria: three tickets of 3
+    parts = T.slices(big, ("high", "mentions 'payment'"))
+    assert [(t["id"], t["criteria"], t["depends_on"]) for t in parts] == [("I1.1", 3, ["I0"]), ("I1.2", 3, ["I0", "I1.1"]), ("I1.3", 3, ["I0", "I1.2"])]
+    texts = [t["text"] for t in parts]
+    assert all(sum(f". criterion {n}\n" in x or x.rstrip().endswith(f". criterion {n}") for x in texts) == 1 for n in range(1, 10))
+    assert "(part 2 of 3)" in texts[1] and "A criterion of another part: criterion 1" in texts[1] and "## Risk\nhigh (mentions 'payment')" in texts[1]
+    assert [t["criteria"] for t in T.slices(dict(small, acceptance=list("abcdef")), ("low", ""))] == [3, 3]  # 6 criteria: 3 and 3, not 4 and 2
+
+
+def test_the_page_uses_only_an_unchanged_ticket_of_the_approved_scope(tmp_path, monkeypatch):
+    import hashlib
+    monkeypatch.setattr(app, "PROJECTS", pathlib.Path(tmp_path))
+    pid = app.create(dict(name="Sliced project", description="A project whose approved scope was split into Coder tickets."))["id"]
+    briefs = app.pdir(pid) / "triage" / "briefs"
+    (briefs / "tickets").mkdir(parents=True)
+    body = "# I1.1: Change something (part 1 of 2)\n\n## Acceptance criteria\n1. a\n"
+    (briefs / "tickets" / "I1.1.md").write_text(body)
+    sha = hashlib.sha256(body.encode()).hexdigest()
+    (briefs / "approved-scope.md").write_text(f"| I1.1 | I1 | 1 | none | `{sha[:16]}` |\n")
+    (briefs / "approved-scope.json").write_text(json.dumps(dict(risk="low", tickets=[dict(id="I1.1", issue="I1", part=1, parts=2, depends_on=[], criteria=1, sha256=sha, file="tickets/I1.1.md")])))
+    status = [dict(name="scope", status="approved")]
+    monkeypatch.setattr(app, "steps_status", lambda p, agent: status)
+    assert [(t["id"], t["current"]) for t in app.scope_tickets(pid)] == [("I1.1", True)]
+    assert app.settings(pid, dict(ticket_from_scope="I1.1"))["ticket_id"] == "I1.1"
+    assert (app.pdir(pid) / "inputs" / "ticket.md").read_text() == body
+    with pytest.raises(ValueError, match="not a ticket"):
+        app.settings(pid, dict(ticket_from_scope="I9"))
+    (briefs / "tickets" / "I1.1.md").write_text(body + "2. something added later\n")
+    assert app.scope_tickets(pid)[0]["current"] is False
+    with pytest.raises(ValueError, match="changed after the scope was approved"):
+        app.settings(pid, dict(ticket_from_scope="I1.1"))
+    status.clear()  # not approved: no tickets offered
+    assert app.scope_tickets(pid) == []
