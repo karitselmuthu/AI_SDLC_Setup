@@ -189,7 +189,13 @@ def test_scope_hands_on_only_ready_start_now_issues_with_their_full_detail(tr):
     assert t.index("## In scope: start now") < t.index("SHOP-1: Add guest checkout") < t.index("## Queued: next") < t.index("SHOP-2") < t.index("## Not in scope yet")
     assert "Guest can pay with a card" in t and "Head of Growth" in t and "SHOP-3: Needs detail first" in t and "SHOP-4: Defer" in t
     assert "### SHOP-2" not in t and "### SHOP-3" not in t
-    assert json.loads(text(tr, "approved-scope.json")) == dict(start_now=["SHOP-1"], next=["SHOP-2"], not_in_scope=["SHOP-3", "SHOP-4"], risk="high", risks={"SHOP-1": "high"})
+    data = json.loads(text(tr, "approved-scope.json"))
+    assert {k: data[k] for k in ("start_now", "next", "not_in_scope", "risk", "risks")} == dict(start_now=["SHOP-1"], next=["SHOP-2"], not_in_scope=["SHOP-3", "SHOP-4"], risk="high", risks={"SHOP-1": "high"})
+    [ticket] = data["tickets"]  # SHOP-1 is small enough for one Coder ticket
+    assert (ticket["id"], ticket["file"], ticket["parts"]) == ("SHOP-1", "tickets/SHOP-1.md", 1)
+    body = text(tr, ticket["file"])
+    assert __import__("hashlib").sha256(body.encode()).hexdigest() == ticket["sha256"] and f"`{ticket['sha256'][:16]}`" in t
+    assert "## Acceptance criteria\n1. " in body and "Guest can pay with a card" in body and "## Tickets for the Coder" in t
     assert "## Delivery risk\n**High**" in t and "- SHOP-1: high (mentions" in t
 
 
