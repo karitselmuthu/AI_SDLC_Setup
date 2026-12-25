@@ -7,7 +7,11 @@ Per agent and step: runs, how many ended in an error or a stop, how many had unm
     SDLC_ALERT_UNMET_RATE (0.3) runs whose checks were not met at the end
     SDLC_ALERT_P95_SECS (600)   a step's 95th percentile run time
     SDLC_ALERT_RUN_USD (3)      one run's cost            SDLC_ALERT_DAY_USD (20)  spend in one day
+    SDLC_ALERT_WAIT_SECS (86400) a gate's 95th percentile wait for a person, once it has SDLC_ALERT_MIN_RUNS answers
     any run stopped by its cost or call cap, any model call retried or failed 3 times or more, any tool call the CLI refused, any subagent refused
+
+Human wait per gate: the time from an approval prompt (approval_requested) to a person's answer (approval_asked), per agent, step and role. Automatic approvals
+(SDLC_AUTO_APPROVE, the approval policy) are counted, not timed. A prompt answered after the run record was cut short is not counted.
 """
 import json
 import os
@@ -24,7 +28,19 @@ def num(name, default):
 
 def thresholds():
     return dict(fail_rate=num("SDLC_ALERT_FAIL_RATE", 0.2), unmet_rate=num("SDLC_ALERT_UNMET_RATE", 0.3), min_runs=int(num("SDLC_ALERT_MIN_RUNS", 5)), p95_secs=num("SDLC_ALERT_P95_SECS", 600),
-                run_usd=num("SDLC_ALERT_RUN_USD", 3), day_usd=num("SDLC_ALERT_DAY_USD", 20), failed_calls=3)
+                run_usd=num("SDLC_ALERT_RUN_USD", 3), day_usd=num("SDLC_ALERT_DAY_USD", 20), failed_calls=3, wait_secs=num("SDLC_ALERT_WAIT_SECS", 86400))
+
+
+def epoch(t):
+    try:
+        return time.mktime(time.strptime(t, "%Y-%m-%dT%H:%M:%S"))
+    except (TypeError, ValueError):
+        return None
+
+
+def gate_name(role):
+    """The role a prompt asked for, without the separation-of-duties note; a blocked prompt (checks not met) is its own gate."""
+    return "send back (checks not met)" if role.startswith("BLOCKED") else role.split(" (SEPARATION OF DUTIES")[0]
 
 
 def pct(values, q):
@@ -48,7 +64,7 @@ def read_runs(path, project):
         if not isinstance(r, dict) or not r.get("run"):
             continue
         s = runs.setdefault(r["run"], dict(project=project, run=r["run"], agent=r.get("agent", ""), step=r.get("step", ""), t="", outcome="", secs=None, usd=0.0, calls=0, repairs=0, check_failed=0,
-                                           met=None, failed_calls=0, retries=0, cap_stops=0, denied=0, sub_refused=0))
+                                           met=None, failed_calls=0, retries=0, cap_stops=0, denied=0, sub_refused=0, waits=[], auto=0, asked={}))
         e = r.get("event")
         if e == "start":
             s["t"] = r.get("t", "")
@@ -73,6 +89,14 @@ def read_runs(path, project):
             s["denied"] += 1
         elif e == "subagent_refused":
             s["sub_refused"] += 1
+        elif e == "approval_requested":
+            s["asked"][r.get("role", "")] = epoch(r.get("t"))
+        elif e == "approval_asked":
+            t0 = s["asked"].pop(r.get("role", ""), None)
+            if r.get("source") == "auto":
+                s["auto"] += 1
+            elif t0 is not None and (t1 := epoch(r.get("t"))) is not None:
+                s["waits"].append((gate_name(r.get("role", "")), max(0.0, t1 - t0)))
     return [s for s in runs.values() if s["t"]]
 
 
@@ -94,6 +118,11 @@ def compute(runs, days=7, now=None):
         rows.append(dict(agent=agent, step=step, runs=len(g), errors=sum(errored(r) for r in g), stopped=sum(r["outcome"].startswith("stopped") for r in g),
                          unmet=sum(r["met"] is False for r in judged), judged=len(judged), first_draft=sum(r["check_failed"] == 0 and r["repairs"] == 0 for r in g), repairs=sum(r["repairs"] for r in g),
                          calls=sum(r["calls"] for r in g), usd=round(sum(r["usd"] for r in g), 4), p50=pct(secs, 50), p95=pct(secs, 95)))
+    waits = defaultdict(list)
+    for r in rs:
+        for role, secs in r["waits"]:
+            waits[(r["agent"], r["step"], role)].append(secs)
+    gates = [dict(agent=a, step=st, gate=g, answers=len(v), p50=pct(v, 50), p95=pct(v, 95), longest=max(v), total=sum(v)) for (a, st, g), v in sorted(waits.items())]
     days_map = defaultdict(lambda: dict(runs=0, errors=0, usd=0.0))
     for r in rs:
         d = days_map[r["t"][:10]]
@@ -110,6 +139,9 @@ def compute(runs, days=7, now=None):
             add("watch", scope, f"{row['unmet']} of {row['judged']} runs finished with unmet checks (limit {th['unmet_rate']:.0%})")
         if row["runs"] >= th["min_runs"] and row["p95"] is not None and row["p95"] > th["p95_secs"]:
             add("watch", scope, f"95th percentile run time {row['p95']:.0f} s is over {th['p95_secs']:.0f} s")
+    for g in gates:
+        if g["answers"] >= th["min_runs"] and g["p95"] > th["wait_secs"]:
+            add("watch", f"{g['agent']}:{g['step']} · {g['gate']}", f"95th percentile wait for a person {g['p95'] / 3600:.1f} h is over {th['wait_secs'] / 3600:g} h")
     for r in rs:
         scope = f"{r['project']} · {r['agent']}:{r['step']}"
         if r["cap_stops"]:
@@ -128,5 +160,6 @@ def compute(runs, days=7, now=None):
     order = {"alert": 0, "watch": 1}
     alerts.sort(key=lambda a: (order[a["level"]], a["scope"]))
     secs_all = [r["secs"] for r in rs if isinstance(r["secs"], (int, float))]
-    total = dict(runs=len(rs), errors=sum(errored(r) for r in rs), usd=round(sum(r["usd"] for r in rs), 4), calls=sum(r["calls"] for r in rs), p50=pct(secs_all, 50), p95=pct(secs_all, 95), spent_today=spent_today)
-    return dict(days=days, thresholds=th, total=total, steps=rows, trend=[dict(day=k, **v) for k, v in sorted(days_map.items())], alerts=alerts)
+    total = dict(runs=len(rs), errors=sum(errored(r) for r in rs), usd=round(sum(r["usd"] for r in rs), 4), calls=sum(r["calls"] for r in rs), p50=pct(secs_all, 50), p95=pct(secs_all, 95), spent_today=spent_today,
+                 human_waits=sum(g["answers"] for g in gates), wait_total=sum(g["total"] for g in gates), auto_approvals=sum(r["auto"] for r in rs))
+    return dict(days=days, thresholds=th, total=total, steps=rows, gates=gates, trend=[dict(day=k, **v) for k, v in sorted(days_map.items())], alerts=alerts)

@@ -1,0 +1,62 @@
+{
+ "note": "Which steps may advance without a person when their checks pass. auto: always; sampled: except a random share (sample_rate) that still goes to a person; a step not listed asks a person. The decision gates in sdlc/core.py (DECISION_GATES) always ask a person, whatever this file says. A starting point to tune from the wait-time and unmet-check metrics, not a measured result.",
+ "sample_rate": 0.2,
+ "steps": {
+  "triage:import": "auto",
+  "triage:readiness": "auto",
+  "triage:prioritize": "sampled",
+
+  "architect:discover": "sampled",
+  "architect:assess": "sampled",
+  "architect:options": "sampled",
+  "architect:fit": "sampled",
+  "architect:delivery": "sampled",
+  "architect:discuss": "sampled",
+  "architect:record": "sampled",
+
+  "coder:understand": "sampled",
+  "coder:inspect": "auto",
+  "coder:detect": "auto",
+  "coder:plan": "sampled",
+  "coder:implement": "auto",
+  "coder:tests": "auto",
+  "coder:review": "auto",
+  "coder:pr": "sampled",
+
+  "qa:usecases": "sampled",
+  "qa:scope": "sampled",
+  "qa:risk": "sampled",
+  "qa:coverage": "auto",
+  "qa:design": "sampled",
+  "qa:automate": "auto",
+  "qa:execute": "auto",
+  "qa:explore": "sampled",
+  "qa:nonfunctional": "sampled",
+  "qa:defects": "sampled",
+
+  "review:context": "auto",
+  "review:correctness": "sampled",
+  "review:interfaces": "sampled",
+  "review:security": "sampled",
+  "review:reliability": "sampled",
+  "review:accessibility": "sampled",
+  "review:cost": "sampled",
+  "review:verify": "auto",
+  "review:report": "auto",
+
+  "release:request": "sampled",
+  "release:readiness": "auto",
+  "release:plan": "sampled",
+  "release:provenance": "auto",
+  "release:config": "auto",
+  "release:monitor": "auto",
+  "release:rollback": "auto",
+  "release:close": "auto",
+
+  "sre:context": "sampled",
+  "sre:health": "auto",
+  "sre:risks": "auto",
+  "sre:updates": "sampled",
+  "sre:recovery": "auto"
+ }
+}
