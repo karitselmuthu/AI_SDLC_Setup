@@ -42,6 +42,7 @@ from sdlc import workflow  # noqa: E402
 from agents.review import agent as review_agent  # noqa: E402
 from sdlc import audit  # noqa: E402
 from sdlc import chain  # noqa: E402
+from sdlc import github  # noqa: E402  (read-only issues and CI runs through gh)
 from sdlc import skipplan  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import metrics  # noqa: E402  (web/metrics.py: metrics and alerts from the run records)
@@ -202,11 +203,10 @@ def github_issues(pid, p):
     """Open issues of the project's GitHub repository (read-only, by the gh program), saved as an issues file for Work Intake."""
     if not p.get("github"):
         raise ValueError("Copy the repository from GitHub first.")
-    r = subprocess.run(["gh", "issue", "list", "--repo", p["github"], "--state", "open", "--limit", "100", "--json", "number,title,body,author"],
-                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
-    if r.returncode:
-        raise ValueError("Could not read the issues (is gh installed and logged in?): " + r.stderr.strip()[-300:])
-    rows = [dict(id=f"GH-{i['number']}", title=i["title"], description=i.get("body") or "", requester=(i.get("author") or {}).get("login", "")) for i in json.loads(r.stdout)]
+    data, problem = github.issues(p["github"])
+    if problem:
+        raise ValueError("Could not read the issues (is gh installed and logged in?): " + problem)
+    rows = [MODS["triage"].from_github(i) for i in data or []]  # body sections, labels and the issue link, as Work Intake's own import reads them
     if not rows:
         raise ValueError("The repository has no open issues.")
     (pdir(pid) / "inputs/github-issues.json").write_text(json.dumps(rows, indent=1))

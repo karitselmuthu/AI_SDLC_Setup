@@ -214,7 +214,7 @@ def test_a_github_repository_is_copied_and_its_issues_are_fetched(web, tmp_path,
     assert st == 200 and p["github"] == "karitselmuthu/Enterprise_LLM_Transfomer" and p["repo"] == str((tmp_path / "projects" / pid / "repo").resolve())
     assert next(c for c in seen if c[:2] == ["git", "clone"])[3] == "--"
     rows = json.loads((tmp_path / "projects" / pid / "inputs/github-issues.json").read_text())
-    assert rows == [dict(id="GH-7", title="Crash on empty file", description="It crashes.", requester="sam")] and dict(name="github-issues.json", kind="issues") in p["docs"]
+    assert rows == [dict(id="GH-7", title="Crash on empty file", description="It crashes.", requester="sam", labels=[], url="")] and dict(name="github-issues.json", kind="issues") in p["docs"]
     assert web("POST", f"/api/projects/{pid}/settings", dict(clone_url="https://github.com/a/b"))[0] == 400  # never replaces a repository
 
 
