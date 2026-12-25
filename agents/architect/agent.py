@@ -8,9 +8,7 @@ Steps: see STEPS below.
 import os
 import pathlib
 import re
-import shutil
 import sys
-from datetime import datetime, timezone
 
 CODE = pathlib.Path(__file__).resolve().parent
 # where outputs go (briefs/ and baseline/): next to the code, or in a project workspace when SDLC_WORKSPACE is set (the web app)
@@ -181,10 +179,7 @@ def run_step(name, files):
     out = briefs / out_name
     out.parent.mkdir(parents=True, exist_ok=True)
     revising = False
-    if out.exists():  # a re-run never destroys the old version: it is archived, and the change is recorded
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+    if old := core.archive(out):  # a re-run never destroys the old version: it is archived, and the change is recorded
         if name in REVISES:
             revising = True
             docs.insert(0, old)

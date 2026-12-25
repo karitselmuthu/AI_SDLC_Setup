@@ -17,9 +17,7 @@ developer approves the defect report too) and never makes the release decision: 
 import os
 import pathlib
 import re
-import shutil
 import sys
-from datetime import datetime, timezone
 
 CODE = pathlib.Path(__file__).resolve().parent
 HERE = pathlib.Path(os.environ["SDLC_WORKSPACE"]) / "qa" if os.environ.get("SDLC_WORKSPACE") else CODE
@@ -313,13 +311,6 @@ CHECKS = {"usecases": check_usecases, "scope": check_scope, "risk": check_risk, 
 
 # ---- running a step --------------------------------------------------------------------------------------------------------
 
-def archive(out):
-    if out.exists():  # a re-run never destroys the old version
-        old = out.parent / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
-
-
 def gate(name, briefs, repo):
     baseline.require(name, briefs, STEPS)
     if name in NEEDS_REPO and not repo:
@@ -335,15 +326,9 @@ def run_step(name, files, repo=None):
     briefs = HERE / "briefs"
     repo = pathlib.Path(repo).resolve() if repo else None
     gate(name, briefs, repo)
-    docs = [pathlib.Path(f).resolve() for f in files]
-    if missing := [str(d) for d in docs if not d.is_file()]:
-        sys.exit(f"not found: {missing}")
-    briefs.mkdir(parents=True, exist_ok=True)
-    out = briefs / out_name
-    archive(out)
-    core.EXTRA_DIRS.extend({str(d.parent) for d in docs} | {str(briefs)} | ({str(repo)} if repo else set()))
+    docs, out = core.inputs(files, briefs, out_name, briefs, repo)
     ticket = docs[0].read_text() if name in NEEDS_TICKET else ""
-    extra = ("\n\nApproved earlier output (read first): " + ", ".join(str(briefs / p) for p in prior)) if prior else ""
+    extra = core.prior_note(briefs, prior)
     if docs:
         extra += ("\nTicket (read first): " if name in NEEDS_TICKET else "\nOther documents: ") + ", ".join(map(str, docs))
     extra += f"\nRepository to read: {repo}" if repo else ""
@@ -382,7 +367,7 @@ def run_automate(repo):
     briefs, repo = HERE / "briefs", pathlib.Path(repo).resolve()
     gate(name, briefs, repo)
     out = briefs / out_name
-    archive(out)
+    core.archive(out)
     core.EXTRA_DIRS.extend([str(repo), str(briefs)])
     core.AGENTS["qa-test"]["allow"] = C.test_allow_rules(repo)
     base, reverted = C.untracked(repo), []
@@ -487,7 +472,7 @@ def run_execute(repo, checks=None):
     briefs, repo = HERE / "briefs", pathlib.Path(repo).resolve()
     gate(name, briefs, repo)
     out = briefs / out_name
-    archive(out)
+    core.archive(out)
     plan = adapters.plan(repo)
     commands = list(checks) if checks else list(dict.fromkeys(adapters.runnable(plan)))
     ran = False
@@ -549,7 +534,7 @@ def run_recommend():
     briefs = HERE / "briefs"
     gate(name, briefs, None)
     out = briefs / out_name
-    archive(out)
+    core.archive(out)
     out.write_text(recommendation(briefs))
     print(out.read_text().split("## Coverage")[0])
     if not C.signoff(briefs, name, out, reviewers):

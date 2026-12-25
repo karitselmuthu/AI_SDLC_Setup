@@ -239,10 +239,7 @@ def run_step(name, files, repo=None, base=None):
     briefs = HERE / "briefs"
     repo = pathlib.Path(repo).resolve() if repo else None
     gate(name, briefs, repo)
-    docs = [pathlib.Path(f).resolve() for f in files]
-    if missing := [str(d) for d in docs if not d.is_file()]:
-        sys.exit(f"not found: {missing}")
-    briefs.mkdir(parents=True, exist_ok=True)
+    docs, out = core.inputs(files, briefs, out_name, briefs, repo)
     if name == "context":
         diff = change_diff(repo, base)
         if not diff:
@@ -254,11 +251,8 @@ def run_step(name, files, repo=None, base=None):
     elif not (briefs / "change.diff").exists():
         sys.exit(f"Cannot {name} yet: run `context` first (it records the change under review).")
     diff = (briefs / "change.diff").read_text()
-    out = briefs / out_name
-    Q.archive(out)
-    core.EXTRA_DIRS.extend({str(d.parent) for d in docs} | {str(briefs)} | {str(repo)})
     ticket = docs[0].read_text() if name in NEEDS_TICKET else ""
-    extra = ("\n\nApproved earlier output (read first): " + ", ".join(str(briefs / p) for p in prior)) if prior else ""
+    extra = core.prior_note(briefs, prior)
     extra += f"\nThe change under review (unified diff, ground truth): {briefs / 'change.diff'}\nFiles changed (from git): {', '.join(changed_files(diff))}"
     extra += f"\nRepository to read for surrounding code: {repo}"
     extra += adapters.prompt_note(adapters.detect(repo, changed_files(diff), diff))
@@ -438,7 +432,7 @@ def run_report():
     briefs = HERE / "briefs"
     gate(name, briefs, None)
     out = briefs / STEPS[name][1]
-    Q.archive(out)
+    core.archive(out)
     out.write_text(build_report(briefs))
     print(out.read_text().split("## Prioritized findings")[0])
     if not C.signoff(briefs, name, out, STEPS[name][2]):
@@ -581,7 +575,7 @@ def run_disposition(path):
             f"\n## Integrity\nreview-report.md sha256: `{baseline.sha256(report)}`\n")
     (briefs / "dispositions.json").write_text(json.dumps(dict(report_sha256=baseline.sha256(report), entries=accepted), indent=1))
     out = briefs / STEPS[name][1]
-    Q.archive(out)
+    core.archive(out)
     out.write_text(body)
     print(body.split("## Decisions")[0])
     if not C.signoff(briefs, name, out, STEPS[name][2]):

@@ -20,7 +20,6 @@ import pathlib
 import difflib
 import fnmatch
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -687,17 +686,14 @@ def run_step(name, files, repo=None):
         sys.exit(f"repository not found: {repo}")
     briefs.mkdir(parents=True, exist_ok=True)
     out = briefs / out_name
-    if out.exists():  # a re-run never destroys the old version
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+    core.archive(out)
     core.EXTRA_DIRS.extend({str(d.parent) for d in docs} | ({str(repo)} if repo else set()))
     rules = (PROMPTS / "_rules.md").read_text()  # fails loudly: the guardrails are never silently skipped
     # scan what a person could plant text in: the supplied files and the repository's top-level guidance files
     guidance = [p for pat in ("README*", "CLAUDE.md", "CONTRIBUTING*") for p in repo.glob(pat)] if repo else []
     flags = flagged([*files, *guidance])
     src = [d for d in docs if d.parent != briefs]
-    extra = ("\n\nApproved earlier output (read first): " + ", ".join(str(briefs / p) for p in prior)) if prior else ""
+    extra = core.prior_note(briefs, prior)
     if name in NEEDS_TICKET:
         extra += f"\n\nTicket (read first): {docs[0]}\nOther documents: {', '.join(map(str, docs[1:])) or 'none'}"
     elif src:
@@ -758,10 +754,7 @@ def run_implement(repo):
     if not changes:
         sys.exit(f"{name}: the approved change plan has no Change set rows C1, C2...")
     out = briefs / out_name
-    if out.exists():
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+    core.archive(out)
     original = git(repo, "rev-parse", "--abbrev-ref", "HEAD")[1]
     branch = f"coder/{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
     rc, msg = git(repo, "checkout", "-b", branch)
@@ -834,10 +827,7 @@ def run_tests(repo, checks=None):
     stack_plan = adapters.plan(repo)
     commands = list(checks) if checks else list(dict.fromkeys(adapters.runnable(stack_plan) + check_commands(briefs)))
     out = briefs / out_name
-    if out.exists():
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+    core.archive(out)
     core.EXTRA_DIRS.extend([str(repo), str(briefs)])
     ran = False
     if commands:
@@ -942,10 +932,7 @@ def run_review(repo):
     for i, f in enumerate(found, 1):
         f["id"] = f"D{i}"
     out = briefs / out_name
-    if out.exists():
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+    core.archive(out)
     core.EXTRA_DIRS.extend([str(repo), str(briefs)])
     head = (PROMPTS / "_rules.md").read_text() + "\n\n" + (PROMPTS / template).read_text()
     plan_text = (briefs / "implementation-plan.md").read_text()
@@ -1032,9 +1019,7 @@ def run_handoff(repo, decide=True):
                                    files=changed_table(repo, diff, tracked | new), diff_sha=handoff.sha(diff), docs=docs))
     out = briefs / out_name
     if out.exists() and out.read_text() != text:  # a re-run never destroys the old package
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+        core.archive(out)
     out.write_text(text)
     print("wrote:", out)
     print(handoff.counts_line(iss))
@@ -1058,10 +1043,7 @@ def run_pr(repo):
     ticket = re.search(r"\b[A-Z][A-Z0-9]+-\d+\b", section(plan_text, "Ticket summary") or plan_text)
     url = re.search(r"https?://[^\s)>\]]+", plan_text)
     out = briefs / out_name
-    if out.exists():
-        old = briefs / "history" / f"{out.stem}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}.md"
-        old.parent.mkdir(exist_ok=True)
-        shutil.copy2(out, old)
+    core.archive(out)
     core.EXTRA_DIRS.extend([str(repo), str(briefs)])
     head = (PROMPTS / "_rules.md").read_text() + "\n\n" + (PROMPTS / template).read_text()
     tracked0, new0, _ = work_files(repo, [impl_report, tests])
