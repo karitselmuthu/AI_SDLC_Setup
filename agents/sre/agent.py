@@ -144,7 +144,7 @@ def pin(sb, briefs):
     for f in SERVICE_FILES:
         shutil.copy2(sb / f, briefs / f)
         shas[f] = baseline.sha256(briefs / f)
-    svc, new = inputs(sb), {}
+    svc, new = RL.inputs(sb), {}
     (briefs / "evidence").mkdir(exist_ok=True)
     for kind, paths in (svc.get("evidence") or {}).items():
         new[kind] = []
@@ -224,18 +224,13 @@ def service_name(briefs):
     return next((r[1] for r in rows(read(briefs, "service-context.md"), "Service") if r and r[0] == "Name" and len(r) > 1), "the service")
 
 
-def inputs(briefs):
-    p = pathlib.Path(briefs) / "inputs.json"
-    return json.loads(p.read_text()) if p.exists() else {}
-
-
 def save_inputs(briefs, **kw):
     briefs.mkdir(parents=True, exist_ok=True)
-    (briefs / "inputs.json").write_text(json.dumps({**inputs(briefs), **kw}))
+    (briefs / "inputs.json").write_text(json.dumps({**RL.inputs(briefs), **kw}))
 
 
 def evidence(briefs, key="evidence"):
-    paths = inputs(briefs).get(key) or {}
+    paths = RL.inputs(briefs).get(key) or {}
     return E.load({k: [p for p in v if pathlib.Path(p).is_file()] for k, v in paths.items() if k in ("metrics", "events", "logs")})
 
 
@@ -356,23 +351,13 @@ CHECKS = {"context": check_context, "triage": check_triage, "recommend": check_r
 
 # ---- the narrative steps a model drafts ---------------------------------------------------------------------------------------
 
-def finish(name, briefs, body):
-    briefs.mkdir(parents=True, exist_ok=True)
-    out = briefs / STEPS[name][1]
-    core.archive(out)
-    out.write_text(body)
-    if not C.signoff(briefs, name, out, STEPS[name][2]):
-        print("Not approved. Fix the cause and run this step again.")
-    print("wrote:", out)
-
-
 def doc_key(name):
     return "docs_context" if name == "context" else "docs_incident"
 
 
 def evidence_files(briefs):
     """The metrics, event and log files given for this incident, so the injection scan reads them as well as the documents."""
-    return [pathlib.Path(p) for k in ("metrics", "events", "logs") for p in inputs(briefs).get(k, []) if pathlib.Path(p).is_file()]
+    return [pathlib.Path(p) for k in ("metrics", "events", "logs") for p in RL.inputs(briefs).get(k, []) if pathlib.Path(p).is_file()]
 
 
 def run_step(name, files, incident=None):
@@ -381,7 +366,7 @@ def run_step(name, files, incident=None):
     baseline.require(name, briefs, STEPS)
     if name in ("context", "triage") and not files:
         sys.exit("context: pass the service catalog entry first, then runbooks, SLO and alert-rule files." if name == "context" else "triage: pass the incident note (what the on-call engineer sees).")
-    files = files or inputs(briefs).get(doc_key(name), [])
+    files = files or RL.inputs(briefs).get(doc_key(name), [])
     docs, out = core.inputs(files, briefs, out_name, briefs)
     if docs and name in ("context", "triage"):
         save_inputs(briefs, **{doc_key(name): [str(d) for d in docs]})
@@ -476,14 +461,14 @@ def run_health(metrics, events=None, logs=None, max_age=15.0):
                         "## Evidence index (cite these ids)\nMetric series are cited as `M:<name>`.\n\n| Id | Time (UTC) | Kind | What |\n|---|---|---|---|\n" + ("\n".join(idx) or "| - | - | - | none |"),
                         "## Limitations\n- Only the snapshots above were read; a signal that is not in them is not seen.\n- Traces are not read in this version."]) + "\n"
     print(body.split("## Data sources")[0])
-    finish("health", briefs, body)
+    C.finish("health", briefs, body, STEPS)
 
 
 def run_risks():
     briefs = service_briefs()
     baseline.require("risks", briefs, STEPS)
     ev = evidence(briefs)
-    max_age = inputs(briefs).get("max_age", 15.0)
+    max_age = RL.inputs(briefs).get("max_age", 15.0)
     end = E.newest(ev)
     if end is None:
         sys.exit("risks: there is no evidence to evaluate. Run `health` first.")
@@ -497,7 +482,7 @@ def run_risks():
                                                 else "None detected by the configured rules. This is not a statement that the service is healthy: only the SLOs and alert rules in the service context were evaluated."),
                         "## Limitations\n- Confidence is Low when the evidence is stale or has fewer than 3 samples in the window, Medium with 3 to 5, High with 6 or more that agree across windows.\n- An SLO whose metric is missing from the evidence is reported as a gap, never as healthy."]) + "\n"
     print(body.split("## Detected risks")[0])
-    finish("risks", briefs, body)
+    C.finish("risks", briefs, body, STEPS)
 
 
 # ---- step 6: remediation, read-only unless policy, an allowlist and a person all say yes -------------------------------------------
@@ -591,7 +576,7 @@ def run_remediate(actions, policy_path=None, allowlist_path=None, cwd=None, inci
                         f"## Outcome\n**{verdict}.** " + ("; ".join(notes) + "." if notes else f"{len(taken)} action(s) ran and independent health signals were checked afterwards.")]
                        + [r["text"] for r in recorded]) + "\n"
     print(body.split("## Status")[0] + body.split("## Outcome")[1][:300])
-    finish("remediate", briefs, body)
+    C.finish("remediate", briefs, body, STEPS)
 
 
 def do_action(briefs, name, entry, policy, cwd, policy_path, allowlist_path):
@@ -654,7 +639,7 @@ def run_recovery(metrics=None, events=None, logs=None, max_age=None, incident=No
         src = "new evidence given for recovery: " + ", ".join(pathlib.Path(p).name for p in paths["metrics"])
     else:
         ev, src = evidence(briefs), "the same evidence as the health step (no newer snapshot was given, so recovery is judged on old data)"
-    limit = max_age or inputs(briefs).get("max_age", 15.0)
+    limit = max_age or RL.inputs(briefs).get("max_age", 15.0)
     age, state = E.freshness(ev, now(), limit)
     end = E.newest(ev)
     table = recovery_rows(briefs, ev) if end else []

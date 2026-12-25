@@ -21,10 +21,9 @@ PROMPTS = CODE.parent.parent / "docs" / "triage"
 sys.path.insert(0, str(CODE.parent.parent))  # the repository root, so `from sdlc import core` works when run as a script
 
 from sdlc import core  # noqa: E402
-from sdlc.core import ask, flagged, false_approval, approve, FLAGGED_NOTE, ANOMALIES_GAP  # noqa: E402
+from sdlc.core import ask, flagged, false_approval, FLAGGED_NOTE, ANOMALIES_GAP  # noqa: E402
 from agents.architect import baseline  # noqa: E402
 from agents.coder import agent as C  # noqa: E402
-from agents.qa import agent as Q  # noqa: E402
 from agents.release import agent as RL  # noqa: E402
 
 core.AGENTS["triage"] = dict(
@@ -48,16 +47,6 @@ FIELDS = {"id": "id", "key": "id", "issue": "id", "title": "title", "summary": "
 VAGUE = re.compile(r"(?i)\b(fast|quick(ly)?|user[- ]friendly|easy|intuitive|robust|scalable|seamless|etc|and so on|as appropriate|good|better|nice|modern)\b")
 OPEN_Q = re.compile(r"(?i)\b(tbd|to be decided|to be defined|unclear|\?\s*$)|\btbc\b")
 NONE = re.compile(r"(?i)^\W*(none|no dependencies|n/?a|-+)\W*$")
-
-
-def finish(name, briefs, body):
-    briefs.mkdir(parents=True, exist_ok=True)
-    out = briefs / STEPS[name][1]
-    core.archive(out)
-    out.write_text(body)
-    if not C.signoff(briefs, name, out, STEPS[name][2]):
-        print("Not approved. Fix the cause and run this step again.")
-    print("wrote:", out)
 
 
 # ---- step 1: import ---------------------------------------------------------------------------------------------------------------
@@ -155,7 +144,7 @@ def run_import(files, sre_review=None):
     body = (f"# Issue register\n\n## Status\nDraft, pending review by the product owner. The issues below were read as written; nothing was added or changed.\n\n## Issues\n"
             f"| Issue | Title | Source | Origin | Stated priority |\n|---|---|---|---|---|\n{table}\n\n## Import problems\n" + ("\n".join(f"- {p}" for p in problems) or "None.")
             + f"\n\n## Integrity\nissues.json sha256: `{sha(final)}`; {len(final)} issue(s). Later steps refuse to run if issues.json differs from this.\n")
-    finish("import", briefs, body)
+    C.finish("import", briefs, body, STEPS)
 
 
 def load_issues(briefs):
@@ -205,7 +194,7 @@ def run_readiness():
             "## Dependencies not in the register\n" + ("\n".join(unknown) or "None.")
             + "\n\n## Rules\nScore out of 100: description 25, testable acceptance criteria 30, title 10, scope 10, dependencies 10, requester 10, no open questions 5. Ready needs 80 or more with a description and testable criteria; "
             "criteria with vague words (fast, easy, user-friendly, robust, ...) do not count. An issue from an SRE follow-up has no acceptance criteria until someone writes them.\n")
-    finish("readiness", briefs, body)
+    C.finish("readiness", briefs, body, STEPS)
 
 
 def status_map(briefs):
@@ -333,7 +322,7 @@ def run_scope():
             + "\n\n## Not in scope yet\n" + ("\n".join(f"- {i}: {r[2].strip()}. {r[5].strip()}" for i, r in out) or "None.") + "\n\n## Issue details for design\n" + (detail or "None.")
             + f"\n\n## Integrity\nissues.json sha256: `{sha(list(issues.values()))}`. Every in-scope issue was Ready by the readiness rules when this file was written.\n")
     (briefs / "approved-scope.json").write_text(json.dumps(dict(start_now=[i for i, _ in now_], next=[i for i, _ in nxt], not_in_scope=[i for i, _ in out]), indent=1))
-    finish("scope", briefs, body)
+    C.finish("scope", briefs, body, STEPS)
 
 
 if __name__ == "__main__":
